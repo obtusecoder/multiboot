@@ -69,14 +69,14 @@ $d = Get-Disk -Number {disk}
 if ($d.IsOffline)  {{ Set-Disk -Number {disk} -IsOffline $false }}
 if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}");
 
-        RunDiskpart($"select disk {disk}\nclean\nconvert gpt\nrescan\n");
+        // "convert gpt" can add a Microsoft Reserved partition on drives Windows treats as fixed
+        // disks; it's removed so the boot partition comes first. NOERR: carry on if there's none.
+        RunDiskpart($"select disk {disk}\nclean\nconvert gpt\nselect partition 1 noerr\ndelete partition override noerr\nrescan\n");
 
-        PowerShellRunner.Run($@"
-Update-Disk -Number {disk}
-$d = Get-Disk -Number {disk}
-if ($d.PartitionStyle -ne 'GPT') {{ throw ""The USB drive could not be set up as GPT (it is $($d.PartitionStyle)).""  }}
-# Windows can add a reserved partition on its own; remove it so the boot partition comes first
-Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false");
+        // Only reads: confirm the result
+        string style = PowerShellRunner.Run($"(Get-Disk -Number {disk}).PartitionStyle");
+        if (!style.Trim().Equals("GPT", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"The USB drive could not be set up as GPT (Windows reports it as {style.Trim()}).");
     }
 
     static void RunDiskpart(string script)

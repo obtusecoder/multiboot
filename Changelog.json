@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.6",
+    "date": "2026-12-14",
+    "changes": [
+      "Fixed: building a new stick failed straight after erasing the drive. The clean-up after erasing is now done by diskpart.",
+      "When a PowerShell step fails, its error (and the exact line) is now always recorded in the log, even on PCs where PowerShell's own output gets lost."
+    ]
+  },
+  {
     "version": "0.2.5",
     "date": "2026-12-14",
     "changes": [
