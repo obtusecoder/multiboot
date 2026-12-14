@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.3.3",
+    "date": "2026-12-14",
+    "changes": [
+      "Plugging the stick in no longer opens an Explorer window for every partition: after a build, change or boot menu update, the stick's drive letters are removed (Windows remembers this on this PC). The tool gives a partition a letter only while it works on it. Use Update boot menu to do this for an existing stick."
+    ]
+  },
+  {
     "version": "0.3.2",
     "date": "2026-12-14",
     "changes": [

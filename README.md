@@ -45,6 +45,14 @@ Every file written to the stick is read back (bypassing Windows' memory cache) a
 what was written. If anything differs, the ISO isn't added to the menu and the drive is reported as
 possibly faulty.
 
+### No Explorer windows
+
+After a build, change or boot menu update, the tool removes the drive letters of the stick's
+partitions, so plugging it in doesn't open an Explorer window for each one. Windows remembers this
+on the PC that did it; on other PCs, set AutoPlay for removable drives to "Take no action". (The GPT
+"no drive letter" flag isn't used, because Windows Setup and WinPE tools on the stick would then
+not find their own files.)
+
 ### Logs
 
 Each build or change saves a log in the same folder as `MultiBootUSB.exe`

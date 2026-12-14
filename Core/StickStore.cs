@@ -24,17 +24,22 @@ public static class StickStore
         var boot = parts.FirstOrDefault(p => p.Label.Equals(BootLabel, StringComparison.OrdinalIgnoreCase));
         if (boot == null) return null;
 
-        if (boot.Letter.Length == 0)
-        {
-            boot = DiskService.EnsureLetter(disk, boot.Guid);
-            parts = DiskService.GetPartitions(disk);
-        }
-        string path = Path.Combine(boot.Letter + @":\", ManifestPath);
-        if (!File.Exists(path)) return null;
-
+        bool borrowed = boot.Letter.Length == 0;
+        if (borrowed) boot = DiskService.EnsureLetter(disk, boot.Guid);
         StickManifest? m;
-        try { m = JsonSerializer.Deserialize<StickManifest>(File.ReadAllText(path), Json); }
-        catch (JsonException) { return null; }   // damaged: treat as not a MultiBoot stick
+        try
+        {
+            string path = Path.Combine(boot.Letter + @":\", ManifestPath);
+            if (!File.Exists(path)) return null;
+            try { m = JsonSerializer.Deserialize<StickManifest>(File.ReadAllText(path), Json); }
+            catch (JsonException) { return null; }   // damaged: treat as not a MultiBoot stick
+        }
+        finally
+        {
+            // The stick's partitions are kept without drive letters (see DiskService.RemoveDriveLetters)
+            if (borrowed) try { DiskService.RemoveDriveLetter(disk, boot.Guid); } catch { /* harmless */ }
+        }
+        if (borrowed) boot = new PartInfo { Number = boot.Number, Offset = boot.Offset, Size = boot.Size, Guid = boot.Guid, Label = boot.Label };
         if (m == null) return null;
         m.Entries ??= new();
         return new OpenStick(m, boot, parts);

@@ -168,6 +168,30 @@ if ($p) {{ $p | Remove-Partition -Confirm:$false }}");
         return p;
     }
 
+    /// <summary>
+    /// Removes the drive letters of every partition on the stick, so Windows doesn't open an
+    /// Explorer window for each one when it's plugged in. Windows remembers this on this PC.
+    /// (The GPT "no drive letter" flag isn't used: Windows Setup and WinPE tools on the stick
+    /// would honour it too and couldn't find their own files.)
+    /// </summary>
+    public static void RemoveDriveLetters(int disk)
+    {
+        PowerShellRunner.Run($@"
+Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue |
+    Where-Object {{ $_.DriveLetter -and [char]::IsLetter($_.DriveLetter) }} |
+    ForEach-Object {{ Remove-PartitionAccessPath -DiskNumber {disk} -PartitionNumber $_.PartitionNumber -AccessPath ""$($_.DriveLetter):"" }}");
+    }
+
+    /// <summary>Removes one partition's drive letter (after reading from it).</summary>
+    public static void RemoveDriveLetter(int disk, string guid)
+    {
+        PowerShellRunner.Run($@"
+$p = Get-Partition -DiskNumber {disk} | Where-Object {{ $_.Guid -eq {PowerShellRunner.Quote(guid)} }}
+if ($p -and $p.DriveLetter -and [char]::IsLetter($p.DriveLetter)) {{
+    Remove-PartitionAccessPath -DiskNumber {disk} -PartitionNumber $p.PartitionNumber -AccessPath ""$($p.DriveLetter):""
+}}");
+    }
+
     /// <summary>Writes everything Windows is holding in memory for these drives to the stick.</summary>
     public static void Flush(IEnumerable<string> letters)
     {

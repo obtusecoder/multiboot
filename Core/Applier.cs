@@ -104,6 +104,7 @@ public class Applier
         {
             ToolTrace.Line = null;
             SaveLog(bootRoot, ok, false);
+            HideFromExplorer(disk.Number);
         }
     }
 
@@ -257,6 +258,21 @@ public class Applier
                 catch (Exception ex) { Say("(Couldn't put the old ISO back in the menu: " + ex.Message + ")"); }
             }
             SaveLog(bootRoot, ok, cancelled);
+            HideFromExplorer(plan.Disk.Number);
+        }
+    }
+
+    /// <summary>Removes the stick's drive letters so plugging it in doesn't open a window per partition.</summary>
+    void HideFromExplorer(int disk)
+    {
+        try
+        {
+            DiskService.RemoveDriveLetters(disk);
+            Log?.Invoke("Drive letters removed from the stick's partitions, so Windows won't open a window for each one.");
+        }
+        catch (Exception ex)
+        {
+            Log?.Invoke("(Couldn't remove the stick's drive letters: " + ex.Message + ")");
         }
     }
 
