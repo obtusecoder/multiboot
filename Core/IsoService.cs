@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace MultiBootUSB.Core;
 
 public static class IsoService
@@ -31,16 +33,17 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
     /// <summary>
     /// Opens the ISO and checks it can be used: it must boot on UEFI, and every file
     /// must fit on FAT32 (Windows' install.wim is the exception: it gets split).
+    /// Also works out the ISO's SHA-256 and looks for a checksum file next to it.
     /// Throws with a plain-English reason if the ISO can't be used.
     /// </summary>
-    public static IsoImage Analyse(string isoPath)
+    public static IsoImage Analyse(string isoPath, Action<string>? log = null)
     {
-        var iso = new IsoImage { Path = isoPath };
-        string root = Mount(isoPath);
+        var iso = new IsoImage { Path = Path.GetFullPath(isoPath) };
+        string root = Mount(iso.Path);
         try
         {
             iso.VolumeLabel = PowerShellRunner.Run(
-                $"(Get-DiskImage -ImagePath {PowerShellRunner.Quote(isoPath)} | Get-Volume).FileSystemLabel");
+                $"(Get-DiskImage -ImagePath {PowerShellRunner.Quote(iso.Path)} | Get-Volume).FileSystemLabel");
 
             if (!File.Exists(Path.Combine(root, @"EFI\BOOT\BOOTX64.EFI")))
                 throw new InvalidOperationException(
@@ -63,8 +66,24 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
         }
         finally
         {
-            Dismount(isoPath);
+            Dismount(iso.Path);
+        }
+
+        log?.Invoke($"    Working out SHA-256 of {iso.FileName}...");
+        iso.Sha256 = Sha256OfFile(iso.Path);
+
+        var found = HashService.FindExpected(iso.Path);
+        if (found != null)
+        {
+            iso.ExpectedSha256 = found.Value.Hash;
+            iso.ExpectedSource = found.Value.Source;
         }
         return iso;
+    }
+
+    public static string Sha256OfFile(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+        return Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
     }
 }

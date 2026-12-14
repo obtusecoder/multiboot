@@ -1,0 +1,24 @@
+[
+  {
+    "version": "0.2.0",
+    "date": "2026-12-14",
+    "changes": [
+      "Open an existing stick to add, remove, replace, rename or reorder ISOs. Only the ISOs you change are touched.",
+      "SHA-256 check for each ISO: paste the expected hash, or keep a checksum file (.sha256, SHA256SUMS, Fedora CHECKSUM) next to the ISO.",
+      "Everything written to the stick is read back and checked.",
+      "A log of each build or change is saved on the stick (mbusb\\logs on the MBUSB_BOOT partition).",
+      "Boot menu: your own names and order, a default entry with an optional countdown, plus Reboot, Shut down and UEFI firmware settings.",
+      "Linux ISOs that find their files by volume label (such as Fedora) are adjusted to the shorter FAT32 label.",
+      "ISOs stored on the USB drive being written to are refused before anything is erased.",
+      "No more \"format this disk\" pop-ups while the stick is built.",
+      "Updates itself: checks GitHub for new versions, like TenantHop."
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-12-14",
+    "changes": [
+      "First version: several ISOs on one USB stick, one partition each, with a Secure Boot friendly menu."
+    ]
+  }
+]

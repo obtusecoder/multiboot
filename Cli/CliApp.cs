@@ -2,11 +2,7 @@ using MultiBootUSB.Core;
 
 namespace MultiBootUSB.Cli;
 
-/// <summary>
-/// Command-line version. Usage:
-///   MultiBootUSB --list
-///   MultiBootUSB --disk 2 --iso "C:\ISOs\Win11.iso" --iso "C:\ISOs\ubuntu.iso" [--yes]
-/// </summary>
+/// <summary>Command-line version. Run with --help for the options.</summary>
 public static class CliApp
 {
     const string Help = @"MultiBoot USB Builder - command line
@@ -14,85 +10,173 @@ public static class CliApp
   MultiBootUSB --list
       Show USB drives that can be used.
 
-  MultiBootUSB --disk <number> --iso <file.iso> [--iso <file.iso> ...] [--yes]
-      Wipe the USB drive and build the multi-boot stick.
-      ISOs appear in the boot menu in the order given.
-      --yes skips the ""type YES to continue"" question.
+  MultiBootUSB --disk <n> --show
+      Show what's on a MultiBoot stick, with each entry's number.
 
-  MultiBootUSB --help
-      Show this help.
+  New stick (erases the whole drive):
+  MultiBootUSB --disk <n> --new --add <file.iso> [--add <file.iso> ...] [options]
 
-  Running MultiBootUSB with no options opens the window instead.
+  Change an existing stick (only what you change is touched):
+  MultiBootUSB --disk <n> [changes] [options]
+
+  Changes (entry numbers are the ones --show lists):
+      --add <file.iso>            add an ISO (uses free space on the stick)
+      --remove <entry>            remove an entry and its partition
+      --replace <entry> <file.iso>   swap in another ISO (e.g. a newer version)
+      --rename <entry> ""<name>""   change an entry's menu name
+
+  After --add or --replace:
+      --sha256 <hash>             the ISO's expected SHA-256
+      --name ""<name>""             menu name (default: the ISO's file name)
+
+  Menu options (positions count the menu AFTER the changes above):
+      --move <entry> <position>   move an existing entry
+      --default <position>        entry that starts by default
+      --timeout <seconds|off>     countdown before the default starts (off = wait)
+
+  --yes        don't ask ""type YES to continue""
+  --help       show this help
+
+  An ISO's SHA-256 is also read from a checksum file next to it (.sha256, SHA256SUMS,
+  *CHECKSUM). Running MultiBootUSB with no options opens the window instead.
 ";
+
+    record AddOp(string Path) { public string? Hash; public string? Name; }
 
     public static int Run(string[] args)
     {
         try
         {
-            if (Has(args, "--help") || Has(args, "-h") || Has(args, "/?") || Has(args, "--cli") && args.Length == 1)
+            if (args.Length == 0 || Has(args, "--help") || Has(args, "-h") || Has(args, "/?")
+                || (Has(args, "--cli") && args.Length == 1))
             {
                 Console.WriteLine(Help);
                 return 0;
             }
-            if (Has(args, "--list"))
-                return ListDisks();
+            if (Has(args, "--list")) return ListDisks();
 
             int? diskNo = null;
-            var isoPaths = new List<string>();
-            bool yes = false;
+            bool fresh = false, show = false, yes = false;
+            var adds = new List<AddOp>();
+            var removes = new List<int>();
+            var replaces = new List<(int Entry, AddOp Op)>();
+            var renames = new List<(int Entry, string Name)>();
+            var moves = new List<(int Entry, int Pos)>();
+            int? defaultPos = null;
+            string? timeout = null;
+            AddOp? lastIso = null;
+
             for (int i = 0; i < args.Length; i++)
             {
-                switch (args[i].ToLowerInvariant())
+                string a = args[i].ToLowerInvariant();
+                string Next(string what) => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{a} needs {what}.");
+                int NextInt(string what) => int.TryParse(Next(what), out int n) ? n : throw new ArgumentException($"{a} needs {what}.");
+
+                switch (a)
                 {
-                    case "--disk":
-                        if (i + 1 >= args.Length || !int.TryParse(args[++i], out int n))
-                            return Fail("--disk needs a disk number (see --list).");
-                        diskNo = n;
-                        break;
+                    case "--disk": diskNo = NextInt("a disk number (see --list)"); break;
+                    case "--new": fresh = true; break;
+                    case "--show": show = true; break;
+                    case "--yes": yes = true; break;
+                    case "--cli": break;
+                    case "--add":
                     case "--iso":
-                        if (i + 1 >= args.Length) return Fail("--iso needs a file path.");
-                        isoPaths.Add(Path.GetFullPath(args[++i]));
+                        adds.Add(lastIso = new AddOp(Path.GetFullPath(Next("an ISO file"))));
                         break;
-                    case "--yes":
-                        yes = true;
+                    case "--remove": removes.Add(NextInt("an entry number")); break;
+                    case "--replace":
+                    {
+                        int n = NextInt("an entry number and an ISO file");
+                        replaces.Add((n, lastIso = new AddOp(Path.GetFullPath(Next("an ISO file")))));
                         break;
-                    case "--cli":
+                    }
+                    case "--rename": { int n = NextInt("an entry number"); renames.Add((n, Next("a name"))); break; }
+                    case "--sha256":
+                        if (lastIso == null) throw new ArgumentException("--sha256 must come after --add or --replace.");
+                        lastIso.Hash = HashService.Normalise(Next("a hash"))
+                                       ?? throw new ArgumentException("That doesn't look like a SHA-256 (64 hex characters).");
                         break;
-                    default:
-                        return Fail($"Unknown option: {args[i]}\n\n{Help}");
+                    case "--name":
+                        if (lastIso == null) throw new ArgumentException("--name must come after --add or --replace.");
+                        lastIso.Name = Next("a name");
+                        break;
+                    case "--move": { int n = NextInt("an entry number"); moves.Add((n, NextInt("a position"))); break; }
+                    case "--default": defaultPos = NextInt("a menu position"); break;
+                    case "--timeout": timeout = Next("seconds or off"); break;
+                    default: throw new ArgumentException($"Unknown option: {args[i]}\n\n{Help}");
                 }
             }
 
             if (diskNo == null) return Fail("Choose a USB drive with --disk (see --list).");
-            if (isoPaths.Count == 0) return Fail("Add at least one ISO with --iso.");
+            var disk = DiskService.ListUsbDisks().FirstOrDefault(d => d.Number == diskNo)
+                       ?? throw new ArgumentException($"Disk {diskNo} is not a USB drive that can be used (see --list).");
 
-            var disk = DiskService.ListUsbDisks().FirstOrDefault(d => d.Number == diskNo);
-            if (disk == null) return Fail($"Disk {diskNo} is not a USB drive that can be used (see --list).");
-
-            var isos = new List<IsoImage>();
-            foreach (var path in isoPaths)
+            var opened = fresh ? null : StickStore.TryOpen(disk.Number);
+            if (show)
             {
-                if (!File.Exists(path)) return Fail($"File not found: {path}");
-                Console.WriteLine($"Checking {Path.GetFileName(path)}...");
-                var iso = IsoService.Analyse(path);
-                Console.WriteLine($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" +
-                                  (iso.NeedsWimSplit ? ", install.wim will be split" : ""));
-                isos.Add(iso);
+                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                PrintStick(opened.Manifest);
+                return 0;
+            }
+            if (!fresh && opened == null)
+                return Fail($"{disk} is not a MultiBoot stick. Use --new to erase it and build one.");
+            if (fresh && (removes.Count > 0 || replaces.Count > 0 || renames.Count > 0))
+                return Fail("--remove, --replace and --rename change an existing stick; they can't be used with --new.");
+
+            var plan = fresh ? StickPlan.NewStick(disk) : StickPlan.FromStick(disk, opened!);
+            var original = plan.Entries.ToList();
+            PlanEntry Entry(int n) => n >= 1 && n <= original.Count
+                ? original[n - 1]
+                : throw new ArgumentException($"There's no entry {n} on the stick (see --show).");
+
+            // Changes, using the numbers --show lists
+            foreach (var (n, name) in renames) Entry(n).MenuName = name;
+            foreach (var (n, op) in replaces)
+            {
+                var e = Entry(n);
+                plan.Replace(e, LoadIso(op));
+                if (op.Name != null) e.MenuName = op.Name;
+            }
+            foreach (int n in removes) plan.Remove(Entry(n));
+            foreach (var op in adds)
+            {
+                var e = plan.Add(LoadIso(op));
+                if (op.Name != null) e.MenuName = op.Name;
             }
 
-            var problems = Builder.Validate(disk, isos);
+            // Menu options, using positions in the menu after the changes
+            foreach (var (n, pos) in moves)
+            {
+                var e = Entry(n);
+                if (!plan.Entries.Contains(e)) throw new ArgumentException($"Entry {n} is being removed, so it can't be moved.");
+                plan.Move(e, Math.Clamp(pos, 1, plan.Entries.Count) - 1 - plan.Entries.IndexOf(e));
+            }
+            if (defaultPos is int d)
+            {
+                if (d < 1 || d > plan.Entries.Count) throw new ArgumentException($"--default must be between 1 and {plan.Entries.Count}.");
+                plan.DefaultEntryId = plan.Entries[d - 1].Id;
+            }
+            if (timeout != null)
+            {
+                if (timeout.Equals("off", StringComparison.OrdinalIgnoreCase)) plan.TimeoutSeconds = null;
+                else if (int.TryParse(timeout, out int t) && t >= 0 && t <= 600) plan.TimeoutSeconds = t;
+                else throw new ArgumentException("--timeout must be a number of seconds (0-600) or off.");
+            }
+
+            var problems = plan.Validate(full: true);
             if (problems.Count > 0) return Fail(string.Join("\n", problems));
+            if (!plan.Fresh && !plan.HasChanges)
+            {
+                Console.WriteLine("Nothing to change.");
+                return 0;
+            }
 
-            Console.WriteLine();
-            Console.WriteLine($"Target: {disk}");
-            Console.WriteLine($"Space needed: {Format.Size(Builder.RequiredBytes(isos))}");
-            Console.WriteLine("Boot menu:");
-            for (int i = 0; i < isos.Count; i++) Console.WriteLine($"  {i + 1}. {isos[i].MenuName}");
-            Console.WriteLine();
-
+            PrintPlan(plan);
             if (!yes)
             {
-                Console.Write($"EVERYTHING on {disk} will be erased. Type YES to continue: ");
+                Console.Write(plan.Fresh
+                    ? $"EVERYTHING on {disk} will be erased. Type YES to continue: "
+                    : "Type YES to make these changes: ");
                 if (Console.ReadLine()?.Trim() != "YES")
                 {
                     Console.WriteLine("Cancelled. Nothing was changed.");
@@ -100,21 +184,74 @@ public static class CliApp
                 }
             }
 
-            var builder = new Builder();
-            builder.Log += Console.WriteLine;
+            var applier = new Applier();
+            applier.Log += Console.WriteLine;
             int last = -1;
-            builder.Progress += p =>
+            applier.Progress += p =>
             {
                 if (p / 10 != last / 10) Console.WriteLine($"    {p}%");
                 last = p;
             };
-            builder.Build(disk, isos);
+            applier.Apply(plan);
             return 0;
         }
         catch (Exception ex)
         {
             return Fail(ex.Message);
         }
+    }
+
+    static IsoImage LoadIso(AddOp op)
+    {
+        if (!File.Exists(op.Path)) throw new ArgumentException($"File not found: {op.Path}");
+        Console.WriteLine($"Checking {Path.GetFileName(op.Path)}...");
+        var iso = IsoService.Analyse(op.Path, Console.WriteLine);
+        if (op.Hash != null)
+        {
+            iso.ExpectedSha256 = op.Hash;
+            iso.ExpectedSource = "--sha256";
+        }
+        Console.WriteLine($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" +
+                          (iso.NeedsWimSplit ? ", install.wim will be split" : ""));
+        Console.WriteLine(iso.HashStatus switch
+        {
+            HashStatus.Verified => $"    SHA-256 matches {iso.ExpectedSource}",
+            HashStatus.Mismatch => $"    SHA-256 DOES NOT MATCH {iso.ExpectedSource}",
+            _ => "    SHA-256 not checked: no expected hash (use --sha256, or put a checksum file next to the ISO)",
+        });
+        return iso;
+    }
+
+    static void PrintStick(StickManifest m)
+    {
+        Console.WriteLine("Boot menu:");
+        for (int i = 0; i < m.Entries.Count; i++)
+        {
+            var e = m.Entries[i];
+            string def = e.Id == (m.DefaultEntryId ?? m.Entries[0].Id) ? " (default)" : "";
+            Console.WriteLine($"  {i + 1}. {e.MenuName}{def}");
+            Console.WriteLine($"       {e.IsoFileName}, {Format.Size(e.ContentBytes)}, SHA-256 {Format.Hash(e.HashStatus).ToLowerInvariant()}");
+        }
+        Console.WriteLine(m.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off (waits for a choice)");
+    }
+
+    static void PrintPlan(StickPlan plan)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"Target: {plan.Disk}");
+        foreach (var r in plan.Removed) Console.WriteLine($"  Remove: {r.MenuName}");
+        Console.WriteLine("Boot menu after this:");
+        for (int i = 0; i < plan.Entries.Count; i++)
+        {
+            var e = plan.Entries[i];
+            string what = e.IsNew ? "new" : e.IsReplace ? $"replaced with {e.NewIso!.FileName}" : "unchanged";
+            string def = e.Id == plan.EffectiveDefault ? ", default" : "";
+            Console.WriteLine($"  {i + 1}. {GrubConfig.CleanName(e.MenuName)} ({what}{def})");
+        }
+        Console.WriteLine(plan.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off");
+        var sp = plan.PlanSpace();
+        Console.WriteLine($"Free space after: {Format.Size(sp.FreeAfter.Sum(f => f.Length))}");
+        Console.WriteLine();
     }
 
     static int ListDisks()
@@ -125,7 +262,12 @@ public static class CliApp
             Console.WriteLine("No USB drives found.");
             return 1;
         }
-        foreach (var d in disks) Console.WriteLine(d);
+        foreach (var d in disks)
+        {
+            bool isStick = false;
+            try { isStick = StickStore.TryOpen(d.Number) != null; } catch { /* not readable */ }
+            Console.WriteLine(d + (isStick ? "  [MultiBoot stick]" : ""));
+        }
         return 0;
     }
 

@@ -11,7 +11,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>MultiBootUSB</AssemblyName>
     <RootNamespace>MultiBootUSB</RootNamespace>
-    <Version>0.1.0</Version>
+    <!-- To publish a release: raise this and push to main (see .github/workflows/build.yml) -->
+    <Version>0.2.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Lets this Windows app be compiled on Linux/macOS build machines too -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -30,6 +32,7 @@
     <EmbeddedResource Include="BootFiles\shimx64.efi" LogicalName="BootFiles.shimx64.efi" />
     <EmbeddedResource Include="BootFiles\grubx64.efi" LogicalName="BootFiles.grubx64.efi" />
     <EmbeddedResource Include="BootFiles\mmx64.efi" LogicalName="BootFiles.mmx64.efi" />
+    <EmbeddedResource Include="Changelog.json" LogicalName="Changelog.json" />
   </ItemGroup>
 
 </Project>

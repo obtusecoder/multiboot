@@ -2,8 +2,11 @@ using System.Text.Json;
 
 namespace MultiBootUSB.Core;
 
+/// <summary>Disk and partition work, using Windows' built-in Storage cmdlets.</summary>
 public static class DiskService
 {
+    static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
     /// <summary>
     /// Lists USB disks only. Disks that Windows is running from (boot/system) are
     /// always left out, so the tool can't be pointed at the PC's own drive.
@@ -12,22 +15,127 @@ public static class DiskService
     {
         string json = PowerShellRunner.Run(@"
 $d = @(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem } |
-       Select-Object Number, FriendlyName, Size)
+       Select-Object Number, @{n='Name';e={$_.FriendlyName}}, @{n='SizeBytes';e={[long]$_.Size}})
 ConvertTo-Json -InputObject $d -Compress");
+        return JsonSerializer.Deserialize<List<UsbDisk>>(json, Json) ?? new();
+    }
 
-        var result = new List<UsbDisk>();
-        if (string.IsNullOrWhiteSpace(json)) return result;
+    public static List<PartInfo> GetPartitions(int disk)
+    {
+        string json = PowerShellRunner.Run($@"
+$p = @(Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue | ForEach-Object {{
+    $letter = if ($_.DriveLetter -and [char]::IsLetter($_.DriveLetter)) {{ [string]$_.DriveLetter }} else {{ '' }}
+    $label = ''
+    if ($_.Type -eq 'Basic') {{ $v = $_ | Get-Volume -ErrorAction SilentlyContinue; if ($v) {{ $label = [string]$v.FileSystemLabel }} }}
+    [pscustomobject]@{{ Number = $_.PartitionNumber; Offset = [long]$_.Offset; Size = [long]$_.Size;
+                        Guid = [string]$_.Guid; Letter = $letter; Label = $label }}
+}})
+ConvertTo-Json -InputObject $p -Compress");
+        return JsonSerializer.Deserialize<List<PartInfo>>(json, Json) ?? new();
+    }
 
-        using var doc = JsonDocument.Parse(json);
-        foreach (var e in doc.RootElement.EnumerateArray())
+    /// <summary>The disk number a local path is on, or null (network path, or not found).</summary>
+    public static int? DiskNumberOfPath(string path)
+    {
+        string root = Path.GetPathRoot(Path.GetFullPath(path)) ?? "";
+        if (root.Length < 2 || root[1] != ':') return null;
+        string r = PowerShellRunner.Run(
+            $"$p = Get-Partition -DriveLetter {root[0]} -ErrorAction SilentlyContinue; if ($p) {{ $p.DiskNumber }}");
+        return int.TryParse(r, out int n) ? n : null;
+    }
+
+    /// <summary>Erases the disk and sets it up as an empty GPT disk.</summary>
+    public static void WipeToGpt(int disk)
+    {
+        PowerShellRunner.Run($@"
+$d = Get-Disk -Number {disk}
+if ($d.IsOffline)  {{ Set-Disk -Number {disk} -IsOffline $false }}
+if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}
+if ($d.PartitionStyle -ne 'RAW') {{ Clear-Disk -Number {disk} -RemoveData -RemoveOEM -Confirm:$false }}
+Initialize-Disk -Number {disk} -PartitionStyle GPT
+# Windows can add a reserved partition on its own; remove it so the boot partition comes first
+Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false");
+    }
+
+    /// <summary>
+    /// Creates a FAT32 partition at an exact place. It is formatted BEFORE it gets a drive
+    /// letter, so Windows never sees a blank drive and never asks "format this disk?".
+    /// Returns the new partition (with its drive letter).
+    /// </summary>
+    public static PartInfo CreateFat32(int disk, long offset, long size, string label)
+    {
+        string json = PowerShellRunner.Run($@"
+$p = New-Partition -DiskNumber {disk} -Offset {offset} -Size {size}
+Format-Volume -Partition $p -FileSystem FAT32 -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null
+$p = Get-Partition -DiskNumber {disk} -PartitionNumber $p.PartitionNumber
+if (-not ($p.DriveLetter -and [char]::IsLetter($p.DriveLetter))) {{
+    Add-PartitionAccessPath -DiskNumber {disk} -PartitionNumber $p.PartitionNumber -AssignDriveLetter
+    $p = Get-Partition -DiskNumber {disk} -PartitionNumber $p.PartitionNumber
+}}
+if (-not ($p.DriveLetter -and [char]::IsLetter($p.DriveLetter))) {{ throw 'Windows did not give the new partition a drive letter.' }}
+ConvertTo-Json -Compress -InputObject ([pscustomobject]@{{ Number = $p.PartitionNumber; Offset = [long]$p.Offset;
+    Size = [long]$p.Size; Guid = [string]$p.Guid; Letter = [string]$p.DriveLetter; Label = {PowerShellRunner.Quote(label)} }})");
+        return JsonSerializer.Deserialize<PartInfo>(json, Json)
+               ?? throw new InvalidOperationException("Could not read the new partition's details.");
+    }
+
+    /// <summary>Wipes one partition by formatting it again (it keeps its place and size).</summary>
+    public static PartInfo Reformat(int disk, string guid, string label)
+    {
+        PowerShellRunner.Run($@"
+$p = Get-Partition -DiskNumber {disk} | Where-Object {{ $_.Guid -eq {PowerShellRunner.Quote(guid)} }}
+if (-not $p) {{ throw 'The partition to replace was not found on the USB drive.' }}
+Format-Volume -Partition $p -FileSystem FAT32 -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null");
+        return EnsureLetter(disk, guid);
+    }
+
+    public static void RemovePartition(int disk, string guid)
+    {
+        PowerShellRunner.Run($@"
+$p = Get-Partition -DiskNumber {disk} | Where-Object {{ $_.Guid -eq {PowerShellRunner.Quote(guid)} }}
+if ($p) {{ $p | Remove-Partition -Confirm:$false }}");
+    }
+
+    /// <summary>Makes sure a partition has a drive letter and returns its details.</summary>
+    public static PartInfo EnsureLetter(int disk, string guid)
+    {
+        var p = GetPartitions(disk).FirstOrDefault(x => x.Guid.Equals(guid, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("A partition on the USB drive has gone missing.");
+        if (p.Letter.Length > 0) return p;
+        PowerShellRunner.Run($"Add-PartitionAccessPath -DiskNumber {disk} -PartitionNumber {p.Number} -AssignDriveLetter");
+        p = GetPartitions(disk).First(x => x.Guid.Equals(guid, StringComparison.OrdinalIgnoreCase));
+        if (p.Letter.Length == 0) throw new InvalidOperationException("Windows did not give a partition a drive letter.");
+        return p;
+    }
+
+    /// <summary>Writes everything Windows is holding in memory for these drives to the stick.</summary>
+    public static void Flush(IEnumerable<string> letters)
+    {
+        var l = letters.Where(x => x.Length > 0).Select(x => x[0]).Distinct().ToList();
+        if (l.Count == 0) return;
+        PowerShellRunner.Run(string.Join("\n", l.Select(c => $"Write-VolumeCache -DriveLetter {c}")));
+    }
+
+    /// <summary>
+    /// The "format this disk?" pop-up and AutoPlay windows come from the Shell Hardware
+    /// Detection service. It is paused while partitions are created and started again after.
+    /// Returns true if it was running (so it should be restarted).
+    /// </summary>
+    public static bool PauseAutoPlay()
+    {
+        try
         {
-            result.Add(new UsbDisk
-            {
-                Number = e.GetProperty("Number").GetInt32(),
-                Name = e.GetProperty("FriendlyName").GetString() ?? "USB disk",
-                SizeBytes = e.GetProperty("Size").GetInt64(),
-            });
+            string r = PowerShellRunner.Run(@"
+$s = Get-Service ShellHWDetection -ErrorAction SilentlyContinue
+if ($s -and $s.Status -eq 'Running') { Stop-Service ShellHWDetection -Force; 'stopped' }");
+            return r.Contains("stopped");
         }
-        return result;
+        catch { return false; }
+    }
+
+    public static void ResumeAutoPlay()
+    {
+        try { PowerShellRunner.Run("Start-Service ShellHWDetection -ErrorAction SilentlyContinue"); }
+        catch { /* nothing more we can do; Windows starts it again on the next restart */ }
     }
 }

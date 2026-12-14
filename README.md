@@ -3,43 +3,101 @@
 Puts several ISOs on one USB stick, each on its own partition, with a boot menu to pick one.
 UEFI only. Secure Boot can stay switched on: every step of the boot is signed.
 
+A stick can be opened again later to add, remove, replace, rename or reorder ISOs. Only the
+ISOs you change are written; everything else on the stick is left alone.
+
+## Using it
+
+Run `MultiBootUSB.exe` (it asks for admin rights) and pick the USB drive.
+
+- **Blank drive (or not a MultiBoot stick):** add ISOs and click **Build USB**. The whole drive is erased.
+- **Existing MultiBoot stick:** its ISOs are listed. Change what you need and click **Apply changes**.
+  **Erase and start again** builds a new stick instead.
+
+In the list: **Add ISO**, **Replace** (e.g. a newer Ubuntu; **Undo replace** cancels it), **Remove**,
+**Rename** (or F2), **Move up / down** (the boot menu order), and **Set SHA-256**.
+Below it: the **default entry**, and an optional countdown before it starts.
+The menu always ends with **Reboot**, **Shut down** and **UEFI firmware settings**.
+
+### SHA-256 check
+
+When an ISO is added, its SHA-256 is worked out and compared with the published one, taken from:
+
+- a checksum file next to the ISO: `name.iso.sha256`, `name.sha256`, `SHA256SUMS`
+  (Ubuntu, Debian), `*CHECKSUM` (Fedora), or
+- a hash pasted with **Set SHA-256**.
+
+A mismatch blocks the build. With no expected hash the ISO can still be used and is marked
+**Not checked** (in the list, the confirmation and the log).
+
+### Checks while writing
+
+Every file written to the stick is read back (bypassing Windows' memory cache) and compared with
+what was written. If anything differs, the ISO isn't added to the menu and the drive is reported as
+possibly faulty.
+
+### Logs
+
+Each build or change saves a log on the stick: `mbusb\logs` on the **MBUSB_BOOT** partition.
+
+### Command line
+
+**Open command line** in the window, or run from an admin prompt (`MultiBootUSB --help` for everything):
+
+```
+MultiBootUSB --list
+MultiBootUSB --disk 2 --new --add C:\ISOs\Win11.iso --add C:\ISOs\ubuntu.iso --timeout 10
+MultiBootUSB --disk 2 --show
+MultiBootUSB --disk 2 --add C:\ISOs\Fedora.iso --sha256 <hash> --name "Fedora 41"
+MultiBootUSB --disk 2 --replace 3 C:\ISOs\ubuntu-26.04.iso --remove 2
+```
+
+### Updates
+
+The app checks this repository's releases (5 seconds after opening, then every 6 hours) and shows
+**Version X is available: Update now** at the bottom of the window. Updating downloads the new .exe,
+checks its size and SHA-256, swaps it in place of the old one and restarts. **Help** has
+"Check for updates now", the automatic check on/off switch, and What's new.
+Settings are kept next to the .exe in `MultiBootUSB.settings.json`.
+
 ## How the stick is laid out
 
 | Partition | Label | Contents |
 |---|---|---|
-| 1 | MBUSB_BOOT | Microsoft-signed shim, Canonical-signed GRUB, `EFI\BOOT\grub.cfg` (the menu) |
-| 2 | from ISO 1 | Files copied from the first ISO |
-| 3 | from ISO 2 | Files copied from the second ISO, and so on |
+| 1 | MBUSB_BOOT | Microsoft-signed shim, Canonical-signed GRUB, the menu (`EFI\BOOT\grub.cfg`), the stick's contents (`mbusb\stick.json`), logs |
+| 2+ | from each ISO | That ISO's files, plus a marker file `\.mbusb\<entry id>` |
 
-All partitions are FAT32 (GPT disk). Each menu entry finds its partition by a marker file
-(`\.mbusb\<build id>-<n>`) and starts that ISO's own `EFI\BOOT\BOOTX64.EFI`, so Secure Boot
-checks the ISO's own signature. Unsigned boot files are refused.
+All partitions are FAT32 on a GPT disk. Each menu entry finds its partition by its marker file and
+starts that ISO's own `EFI\BOOT\BOOTX64.EFI`, so Secure Boot checks the ISO's own signature.
+Unsigned boot files are refused.
 
-Windows ISOs: an `install.wim` over 4 GB is split into `install.swm` parts with DISM
-(built into Windows). Windows Setup reads split images automatically.
+- New ISOs go in the first free space big enough (space freed by removed ISOs is reused).
+- A replacement goes into its current partition if it fits; otherwise that partition is removed and
+  the new ISO goes in free space.
+- The menu is rewritten after every step, so if a change fails halfway, the stick still boots
+  everything that was finished.
+- Windows ISOs: an `install.wim` over 4 GB is split into `install.swm` parts with DISM (built into
+  Windows). Windows Setup reads split images automatically.
+- FAT32 labels are at most 11 capital letters. Linux ISOs that find their files by label (e.g.
+  Fedora) have the label updated in their boot config files on the stick.
 
-## Using it
+## Releasing a new version
 
-Run `MultiBootUSB.exe` (asks for admin rights).
+Every push to `main` builds the .exe with GitHub Actions. To publish a release (which the app's
+updater picks up):
 
-- **Window (default):** pick the USB drive, add ISOs, click **Build USB**.
-- **Command line:** click **Open command line** in the window, or run from an admin prompt:
+1. Add an entry for the new version at the top of `Changelog.json`.
+2. Raise `<Version>` in `MultiBootUSB.csproj`.
+3. Push to `main`.
 
-```
-MultiBootUSB --list
-MultiBootUSB --disk 2 --iso "C:\ISOs\Win11.iso" --iso "C:\ISOs\ubuntu.iso"
-MultiBootUSB --help
-```
+The workflow publishes `vX.Y.Z` with `MultiBootUSB.exe` and `update.json` (version, size, SHA-256).
 
-The whole USB drive is erased and rebuilt every time.
+## Building it yourself
 
-## Building the .exe from source
-
-Needs the .NET 8 SDK on a Windows PC:
+Needs the .NET 8 SDK on Windows:
 
 ```
 winget install Microsoft.DotNet.SDK.8
-cd multiboot
 dotnet publish -c Release -o out
 ```
 
@@ -50,11 +108,10 @@ The result is a single self-contained `out\MultiBootUSB.exe`; the target PC need
 - UEFI only (no Legacy BIOS).
 - Each ISO must have `EFI\BOOT\BOOTX64.EFI`, and no file over 4 GB apart from Windows' `install.wim`.
 - Each ISO partition must be under 32 GB (Windows can't format larger FAT32 volumes).
-- Up to 20 ISOs (each needs a drive letter while building).
-- Linux ISOs that find their files by volume label (e.g. Fedora) may fail if the label is longer
-  than FAT32's 11 characters. Ubuntu does not use the label.
+- Up to 20 ISOs.
+- ISOs must be stored on the PC, not on the USB drive being written to.
 - The boot menu (shim) is signed with the Microsoft UEFI CA 2011, the same as Ubuntu's own USB
-  sticks. PCs where the "third-party UEFI CA" is disabled in firmware won't start the menu.
+  sticks. PCs where the "third-party UEFI CA" is turned off in the firmware won't start the menu.
 
 ## Bundled boot files
 
@@ -68,8 +125,3 @@ From Ubuntu 26.04 packages, unmodified:
 
 shim is BSD-licensed; GRUB is GPLv3. Their source code is available from Ubuntu
 (`apt-get source shim grub2`) or https://launchpad.net/ubuntu/+source/grub2.
-
-## Automatic builds
-
-Every push to `main` builds the .exe with GitHub Actions (`.github/workflows/build.yml`)
-and puts it on the **Latest build** release. Download it from the repo's **Releases** page.

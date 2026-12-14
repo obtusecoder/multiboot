@@ -1,20 +1,40 @@
 using System.Diagnostics;
+using Microsoft.Win32;
 using MultiBootUSB.Core;
+using MultiBootUSB.Updates;
 
 namespace MultiBootUSB.Gui;
 
 public class MainForm : Form
 {
+    // --- drive
     readonly ComboBox diskBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     readonly Button refreshButton = new() { Text = "Refresh", AutoSize = true };
-    readonly ListView isoList = new()
+    readonly Label modeLabel = new() { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold), Padding = new Padding(0, 6, 0, 2) };
+    readonly Button freshButton = new() { Text = "Erase and start again", AutoSize = true, Visible = false };
+
+    // --- entries
+    readonly ListView list = new()
     {
         View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, HideSelection = false,
+        LabelEdit = true, MultiSelect = false,
     };
     readonly Button addButton = new() { Text = "Add ISO...", AutoSize = true };
+    readonly Button replaceButton = new() { Text = "Replace...", AutoSize = true };
     readonly Button removeButton = new() { Text = "Remove", AutoSize = true };
-    readonly Label spaceLabel = new() { AutoSize = true, Anchor = AnchorStyles.Left, Padding = new Padding(8, 0, 0, 0) };
-    readonly Button buildButton = new() { Text = "Build USB", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
+    readonly Button renameButton = new() { Text = "Rename", AutoSize = true };
+    readonly Button upButton = new() { Text = "Move up", AutoSize = true };
+    readonly Button downButton = new() { Text = "Move down", AutoSize = true };
+    readonly Button hashButton = new() { Text = "Set SHA-256...", AutoSize = true };
+
+    // --- menu options
+    readonly ComboBox defaultBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+    readonly CheckBox countdownCheck = new() { Text = "Start it automatically after", AutoSize = true, Margin = new Padding(16, 6, 0, 0) };
+    readonly NumericUpDown countdownSeconds = new() { Minimum = 0, Maximum = 600, Value = 10, Width = 60 };
+    readonly Label spaceLabel = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
+
+    // --- run
+    readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
     readonly Button cliButton = new() { Text = "Open command line", AutoSize = true };
     readonly ProgressBar progress = new() { Dock = DockStyle.Fill, Height = 18 };
     readonly TextBox logBox = new()
@@ -23,74 +43,154 @@ public class MainForm : Form
         Font = new Font(FontFamily.GenericMonospace, 9f), BackColor = SystemColors.Window,
     };
 
-    readonly List<IsoImage> isos = new();
+    // --- updates
+    readonly StatusStrip status = new() { SizingGrip = false };
+    readonly ToolStripStatusLabel versionLabel = new();
+    readonly ToolStripStatusLabel updateLabel = new() { IsLink = true, Visible = false };
+    readonly ToolStripMenuItem autoCheckItem = new("Check for new versions automatically") { CheckOnClick = true };
+    readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 60_000 };
+
+    StickPlan? plan;
     bool busy;
+    bool loadingUi;
+    readonly AppSettings settings = AppSettings.Load();
+    UpdateInfo? update;
+    DateTime? lastCheckAt;
+    bool lastCheckOk = true;
+    DateTime lastGoodCheck = DateTime.MinValue;
+    bool installing;
 
     public MainForm()
     {
         Text = "MultiBoot USB Builder";
         Font = SystemFonts.MessageBoxFont!;
-        MinimumSize = new Size(720, 560);
-        Size = new Size(860, 640);
+        MinimumSize = new Size(820, 640);
+        Size = new Size(980, 760);
         StartPosition = FormStartPosition.CenterScreen;
 
-        isoList.Columns.Add("Boot menu name", 220);
-        isoList.Columns.Add("Type", 100);
-        isoList.Columns.Add("Size", 80);
-        isoList.Columns.Add("File", 360);
+        list.Columns.Add("Menu name (in boot order)", 250);
+        list.Columns.Add("Status", 80);
+        list.Columns.Add("SHA-256", 90);
+        list.Columns.Add("Size", 70);
+        list.Columns.Add("ISO file", 380);
 
-        // --- layout ---
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10), ColumnCount = 1, RowCount = 7 };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // disk label
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // disk row
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // iso label
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 50));       // iso list
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // buttons
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // progress
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 50));       // log
+        // ---- menu bar
+        var menu = new MenuStrip();
+        var help = new ToolStripMenuItem("Help");
+        help.DropDownItems.Add("Check for updates now", null, async (_, _) => await CheckForUpdates(manual: true));
+        help.DropDownItems.Add(autoCheckItem);
+        help.DropDownItems.Add("What's new", null, (_, _) => ShowWhatsNew(Changelog.Load(), "What's new"));
+        help.DropDownItems.Add(new ToolStripSeparator());
+        help.DropDownItems.Add("Releases page", null, (_, _) => OpenUrl(UpdateService.ReleasesPage));
+        menu.Items.Add(help);
+        MainMenuStrip = menu;
 
-        root.Controls.Add(new Label { Text = "USB drive (everything on it will be erased):", AutoSize = true });
+        // ---- layout
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 4), ColumnCount = 1 };
+        void Row(Control c, SizeType t = SizeType.AutoSize, float h = 0)
+        {
+            root.RowStyles.Add(new RowStyle(t, h));
+            root.Controls.Add(c);
+        }
 
+        Row(new Label { Text = "USB drive:", AutoSize = true });
         var diskRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2 };
         diskRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         diskRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         diskRow.Controls.Add(diskBox, 0, 0);
         diskRow.Controls.Add(refreshButton, 1, 0);
-        root.Controls.Add(diskRow);
+        Row(diskRow);
 
-        root.Controls.Add(new Label { Text = "ISOs (boot menu order):", AutoSize = true, Padding = new Padding(0, 8, 0, 0) });
-        root.Controls.Add(isoList);
+        var modeRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
+        modeRow.Controls.AddRange(new Control[] { modeLabel, freshButton });
+        Row(modeRow);
 
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
-        buttons.Controls.AddRange(new Control[] { addButton, removeButton, spaceLabel });
-        var rightButtons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        rightButtons.Controls.AddRange(new Control[] { buildButton, cliButton });
-        var buttonRow = new Panel { Dock = DockStyle.Top, Height = buildButton.PreferredSize.Height + 10 };
-        buttonRow.Controls.Add(buttons);
-        buttonRow.Controls.Add(rightButtons);
-        root.Controls.Add(buttonRow);
+        Row(list, SizeType.Percent, 55);
 
-        root.Controls.Add(progress);
-        root.Controls.Add(logBox);
+        var editRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton });
+        Row(editRow);
+
+        var menuRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
+        menuRow.Controls.Add(new Label { Text = "Default entry:", AutoSize = true, Margin = new Padding(3, 7, 3, 0) });
+        menuRow.Controls.Add(defaultBox);
+        menuRow.Controls.Add(countdownCheck);
+        menuRow.Controls.Add(countdownSeconds);
+        menuRow.Controls.Add(new Label { Text = "seconds", AutoSize = true, Margin = new Padding(3, 7, 3, 0) });
+        Row(menuRow);
+        Row(spaceLabel);
+
+        var runRow = new Panel { Dock = DockStyle.Top, Height = applyButton.PreferredSize.Height + 10 };
+        var runButtons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        runButtons.Controls.AddRange(new Control[] { applyButton, cliButton });
+        runRow.Controls.Add(runButtons);
+        Row(runRow);
+        Row(progress);
+        Row(logBox, SizeType.Percent, 45);
+
+        status.Items.AddRange(new ToolStripItem[] { versionLabel, updateLabel });
+        versionLabel.Text = $"Version {UpdateService.CurrentVersion}";
+
         Controls.Add(root);
+        Controls.Add(status);
+        Controls.Add(menu);
 
-        // --- events ---
+        // ---- events
         refreshButton.Click += (_, _) => LoadDisks();
+        diskBox.SelectedIndexChanged += (_, _) => { if (!loadingUi) OpenSelectedDisk(); };
+        freshButton.Click += (_, _) => StartFresh();
         addButton.Click += (_, _) => AddIsos();
+        replaceButton.Click += (_, _) => ReplaceSelected();
         removeButton.Click += (_, _) => RemoveSelected();
-        buildButton.Click += (_, _) => BuildStick();
+        renameButton.Click += (_, _) => { if (list.SelectedItems.Count == 1) list.SelectedItems[0].BeginEdit(); };
+        upButton.Click += (_, _) => MoveSelected(-1);
+        downButton.Click += (_, _) => MoveSelected(+1);
+        hashButton.Click += (_, _) => SetHash();
+        list.SelectedIndexChanged += (_, _) => UpdateButtons();
+        list.BeforeLabelEdit += (_, e) => e.CancelEdit = busy;
+        list.AfterLabelEdit += OnRenamed;
+        list.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.F2 && list.SelectedItems.Count == 1) list.SelectedItems[0].BeginEdit();
+            if (e.KeyCode == Keys.Delete) RemoveSelected();
+        };
+        defaultBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (loadingUi || plan == null || defaultBox.SelectedItem is not DefaultItem d) return;
+            plan.DefaultEntryId = d.Entry.Id;
+            UpdateButtons();
+        };
+        countdownCheck.CheckedChanged += (_, _) => MenuOptionsChanged();
+        countdownSeconds.ValueChanged += (_, _) => MenuOptionsChanged();
+        applyButton.Click += (_, _) => Apply();
         cliButton.Click += (_, _) => OpenCommandLine();
-        diskBox.SelectedIndexChanged += (_, _) => UpdateSpace();
+        updateLabel.Click += async (_, _) => await InstallUpdate();
+        autoCheckItem.Checked = settings.CheckUpdates;
+        autoCheckItem.CheckedChanged += (_, _) =>
+        {
+            settings.CheckUpdates = autoCheckItem.Checked;
+            settings.Save();
+            if (settings.CheckUpdates) _ = CheckForUpdates();
+        };
+
         FormClosing += (_, e) =>
         {
-            if (busy && MessageBox.Show(this, "A build is running. Closing now will leave the USB drive half-written.\n\nClose anyway?",
+            if (busy && !installing && MessageBox.Show(this,
+                    "The USB drive is being written. Closing now will leave the change unfinished.\n\nClose anyway?",
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 e.Cancel = true;
         };
+        FormClosed += (_, _) => SystemEvents.PowerModeChanged -= OnPowerModeChanged;
 
-        Shown += (_, _) => LoadDisks();
-        UpdateSpace();
+        Shown += (_, _) =>
+        {
+            LoadDisks();
+            AfterStartup();
+        };
+        RefreshAll();
     }
+
+    // ================================================================= log
 
     void Log(string msg)
     {
@@ -98,144 +198,398 @@ public class MainForm : Form
         logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}{Environment.NewLine}");
     }
 
+    // ================================================================= drives
+
     async void LoadDisks()
     {
         SetBusy(true);
         try
         {
+            var current = (diskBox.SelectedItem as UsbDisk)?.Number;
             var disks = await Task.Run(DiskService.ListUsbDisks);
+            loadingUi = true;
             diskBox.Items.Clear();
             foreach (var d in disks) diskBox.Items.Add(d);
-            if (diskBox.Items.Count > 0) diskBox.SelectedIndex = 0;
-            Log(disks.Count == 0 ? "No USB drives found. Plug one in and click Refresh." : $"Found {disks.Count} USB drive(s).");
+            loadingUi = false;
+            if (disks.Count == 0)
+            {
+                plan = null;
+                Log("No USB drives found. Plug one in and click Refresh.");
+            }
+            else
+            {
+                int i = disks.FindIndex(d => d.Number == current);
+                diskBox.SelectedIndex = i >= 0 ? i : 0;   // opens the drive
+            }
         }
         catch (Exception ex) { Log("Could not list drives: " + ex.Message); }
-        finally { SetBusy(false); }
+        finally
+        {
+            loadingUi = false;
+            SetBusy(false);
+            RefreshAll();
+        }
     }
 
-    async void AddIsos()
+    async void OpenSelectedDisk()
     {
-        using var dlg = new OpenFileDialog
+        if (diskBox.SelectedItem is not UsbDisk disk) { plan = null; RefreshAll(); return; }
+        if (plan != null && plan.HasChanges && plan.Disk.Number != disk.Number &&
+            MessageBox.Show(this, "Discard the changes you haven't applied yet?", Text,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
         {
-            Filter = "ISO images (*.iso)|*.iso",
-            Multiselect = true,
-            Title = "Add ISO files",
-        };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            loadingUi = true;
+            diskBox.SelectedItem = diskBox.Items.Cast<UsbDisk>().FirstOrDefault(d => d.Number == plan.Disk.Number);
+            loadingUi = false;
+            return;
+        }
 
         SetBusy(true);
         try
         {
-            foreach (var path in dlg.FileNames)
-            {
-                if (isos.Any(i => i.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
-                {
-                    Log($"{Path.GetFileName(path)} is already in the list.");
-                    continue;
-                }
-                Log($"Checking {Path.GetFileName(path)}...");
-                try
-                {
-                    var iso = await Task.Run(() => IsoService.Analyse(path));
-                    isos.Add(iso);
-                    Log($"    OK: {iso.TypeText}, {Format.Size(iso.ContentBytes)}" +
-                        (iso.NeedsWimSplit ? " (install.wim will be split for FAT32)" : ""));
-                }
-                catch (Exception ex)
-                {
-                    Log("    Can't use this ISO: " + ex.Message);
-                }
-            }
+            var stick = await Task.Run(() => StickStore.TryOpen(disk.Number));
+            plan = stick != null ? StickPlan.FromStick(disk, stick) : StickPlan.NewStick(disk);
+            Log(stick != null
+                ? $"{disk}: MultiBoot stick with {stick.Manifest.Entries.Count} ISO(s)."
+                : $"{disk}: not a MultiBoot stick yet.");
+        }
+        catch (Exception ex)
+        {
+            Log($"Could not read {disk}: {ex.Message}");
+            plan = StickPlan.NewStick(disk);
         }
         finally
         {
-            RefreshIsoList();
             SetBusy(false);
+            RefreshAll();
         }
+    }
+
+    void StartFresh()
+    {
+        if (plan == null) return;
+        if (MessageBox.Show(this,
+                "Start a new stick on this drive?\n\nNothing is erased until you click Build USB, " +
+                "but then EVERYTHING on the drive, including the ISOs on it now, is erased.",
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        plan = StickPlan.NewStick(plan.Disk);
+        RefreshAll();
+    }
+
+    // ================================================================= entries
+
+    PlanEntry? Selected => list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as PlanEntry : null;
+
+    async void AddIsos()
+    {
+        if (plan == null) return;
+        var picked = PickIsos(multi: true);
+        if (picked == null) return;
+        SetBusy(true);
+        try
+        {
+            foreach (var path in picked)
+            {
+                var iso = await LoadIso(path);
+                if (iso != null) plan.Add(iso);
+                RefreshAll();
+            }
+        }
+        finally { SetBusy(false); RefreshAll(); }
+    }
+
+    async void ReplaceSelected()
+    {
+        if (plan == null || Selected is not PlanEntry e) return;
+        if (e.IsReplace)
+        {
+            plan.CancelReplace(e);   // the button reads "Undo replace"
+            RefreshAll(e);
+            return;
+        }
+        var picked = PickIsos(multi: false);
+        if (picked == null) return;
+        SetBusy(true);
+        try
+        {
+            var iso = await LoadIso(picked[0]);
+            if (iso != null)
+            {
+                if (e.IsNew) { e.NewIso = iso; e.MenuName = iso.DefaultMenuName; }
+                else plan.Replace(e, iso);
+            }
+        }
+        finally { SetBusy(false); RefreshAll(e); }
     }
 
     void RemoveSelected()
     {
-        foreach (ListViewItem item in isoList.SelectedItems)
-            isos.Remove((IsoImage)item.Tag!);
-        RefreshIsoList();
+        if (busy || plan == null || Selected is not PlanEntry e) return;
+        plan.Remove(e);
+        RefreshAll();
     }
 
-    void RefreshIsoList()
+    void MoveSelected(int delta)
     {
-        isoList.BeginUpdate();
-        isoList.Items.Clear();
-        foreach (var iso in isos)
+        if (plan == null || Selected is not PlanEntry e) return;
+        plan.Move(e, delta);
+        RefreshAll(e);
+    }
+
+    void OnRenamed(object? sender, LabelEditEventArgs args)
+    {
+        // The editable column is the first one, which shows the menu name
+        if (args.Label == null || plan == null) return;
+        var e = (PlanEntry)list.Items[args.Item].Tag!;
+        string name = GrubConfig.CleanName(args.Label);
+        if (name.Length == 0)
         {
-            var item = new ListViewItem(new[] { iso.MenuName, iso.TypeText, Format.Size(iso.ContentBytes), iso.Path }) { Tag = iso };
-            isoList.Items.Add(item);
+            args.CancelEdit = true;
+            return;
         }
-        isoList.EndUpdate();
-        UpdateSpace();
+        e.MenuName = name;
+        BeginInvoke(new Action(() => RefreshAll(e)));
     }
 
-    void UpdateSpace()
+    void SetHash()
     {
-        long need = Builder.RequiredBytes(isos);
-        if (diskBox.SelectedItem is UsbDisk d)
+        if (Selected?.NewIso is not IsoImage iso) return;
+        string msg = $"Paste the SHA-256 published for {iso.FileName}.\n\n" +
+                     $"This file's SHA-256 is:\n{iso.Sha256}\n\nLeave empty to remove the expected hash.";
+        string? input = TextPrompt.Show(this, "Expected SHA-256", msg, iso.ExpectedSha256 ?? "");
+        if (input == null) return;
+        if (input.Trim().Length == 0)
         {
-            spaceLabel.Text = $"Needs {Format.Size(need)} of {Format.Size(d.SizeBytes)}";
-            spaceLabel.ForeColor = need > d.SizeBytes ? Color.Firebrick : SystemColors.ControlText;
+            iso.ExpectedSha256 = null;
+            iso.ExpectedSource = "";
         }
         else
         {
-            spaceLabel.Text = isos.Count > 0 ? $"Needs {Format.Size(need)}" : "";
-            spaceLabel.ForeColor = SystemColors.ControlText;
+            string? h = HashService.Normalise(input);
+            if (h == null)
+            {
+                MessageBox.Show(this, "That doesn't look like a SHA-256 (64 letters and numbers, 0-9 and a-f).", Text,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            iso.ExpectedSha256 = h;
+            iso.ExpectedSource = "the hash you entered";
+        }
+        Log($"{iso.FileName}: SHA-256 {Format.Hash(iso.HashStatus).ToLowerInvariant()}");
+        RefreshAll(Selected);
+    }
+
+    string[]? PickIsos(bool multi)
+    {
+        using var dlg = new OpenFileDialog { Filter = "ISO images (*.iso)|*.iso", Multiselect = multi, Title = "Choose ISO files" };
+        return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileNames : null;
+    }
+
+    async Task<IsoImage?> LoadIso(string path)
+    {
+        if (plan == null) return null;
+        if (plan.Entries.Any(e => e.NewIso?.Path.Equals(path, StringComparison.OrdinalIgnoreCase) == true))
+        {
+            Log($"{Path.GetFileName(path)} is already in the list.");
+            return null;
+        }
+        Log($"Checking {Path.GetFileName(path)}...");
+        try
+        {
+            int disk = plan.Disk.Number;
+            var iso = await Task.Run(() =>
+            {
+                if (DiskService.DiskNumberOfPath(path) == disk)
+                    throw new InvalidOperationException("it's stored on the USB drive being written to. Copy it to this PC first.");
+                return IsoService.Analyse(path, Log);
+            });
+            Log($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" + (iso.NeedsWimSplit ? " (install.wim will be split for FAT32)" : ""));
+            switch (iso.HashStatus)
+            {
+                case HashStatus.Verified: Log($"    SHA-256 matches {iso.ExpectedSource}."); break;
+                case HashStatus.Mismatch:
+                    Log($"    SHA-256 DOES NOT MATCH {iso.ExpectedSource}. The file may be damaged or not the real one.");
+                    break;
+                default: Log("    SHA-256 not checked: no checksum file found. Use Set SHA-256 to paste the published hash."); break;
+            }
+            return iso;
+        }
+        catch (Exception ex)
+        {
+            Log("    Can't use this ISO: " + ex.Message);
+            return null;
         }
     }
 
-    async void BuildStick()
-    {
-        if (diskBox.SelectedItem is not UsbDisk disk)
-        {
-            MessageBox.Show(this, "Choose a USB drive first.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
+    // ================================================================= menu options
 
-        var problems = Builder.Validate(disk, isos);
+    record DefaultItem(PlanEntry Entry)
+    {
+        public override string ToString() => Entry.MenuName;
+    }
+
+    void MenuOptionsChanged()
+    {
+        if (loadingUi || plan == null) return;
+        countdownSeconds.Enabled = countdownCheck.Checked && !busy;
+        plan.TimeoutSeconds = countdownCheck.Checked ? (int)countdownSeconds.Value : null;
+        UpdateButtons();
+    }
+
+    // ================================================================= display
+
+    void RefreshAll(PlanEntry? select = null)
+    {
+        loadingUi = true;
+        try
+        {
+            select ??= Selected;
+            list.BeginUpdate();
+            list.Items.Clear();
+            defaultBox.Items.Clear();
+            if (plan != null)
+            {
+                for (int i = 0; i < plan.Entries.Count; i++)
+                {
+                    var e = plan.Entries[i];
+                    var item = new ListViewItem(new[]
+                    {
+                        e.MenuName, e.StatusText, e.HashText, e.SizeText,
+                        e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {e.NewIso!.Path}" : e.FileText,
+                    }) { Tag = e };
+                    if (e.NeedsWrite && e.NewIso!.HashStatus == HashStatus.Mismatch) item.ForeColor = Color.Firebrick;
+                    list.Items.Add(item);
+                    if (e == select) { item.Selected = true; item.Focused = true; }
+                    defaultBox.Items.Add(new DefaultItem(e));
+                }
+                defaultBox.SelectedItem = defaultBox.Items.Cast<DefaultItem>().FirstOrDefault(d => d.Entry.Id == plan.EffectiveDefault);
+                countdownCheck.Checked = plan.TimeoutSeconds != null;
+                if (plan.TimeoutSeconds is int t) countdownSeconds.Value = Math.Clamp(t, 0, 600);
+            }
+            list.EndUpdate();
+
+            if (plan == null)
+            {
+                modeLabel.Text = "Plug in a USB drive and click Refresh.";
+                modeLabel.ForeColor = SystemColors.ControlText;
+            }
+            else if (plan.Fresh)
+            {
+                modeLabel.Text = plan.Opened == null && list.Items.Count == 0
+                    ? "New stick: add ISOs, then Build USB. EVERYTHING on the drive will be erased."
+                    : "New stick: EVERYTHING on the drive will be erased when you click Build USB.";
+                modeLabel.ForeColor = Color.Firebrick;
+            }
+            else
+            {
+                modeLabel.Text = "MultiBoot stick: only the ISOs you add, replace or remove are written.";
+                modeLabel.ForeColor = Color.DarkGreen;
+            }
+        }
+        finally { loadingUi = false; }
+        UpdateButtons();
+    }
+
+    void UpdateButtons()
+    {
+        var e = Selected;
+        bool have = plan != null && !busy;
+        foreach (var c in new Control[] { diskBox, refreshButton, list, defaultBox, countdownCheck, cliButton })
+            c.Enabled = !busy;
+        addButton.Enabled = have;
+        replaceButton.Enabled = have && e != null;
+        replaceButton.Text = e?.IsReplace == true ? "Undo replace" : "Replace...";
+        removeButton.Enabled = have && e != null;
+        renameButton.Enabled = have && e != null;
+        upButton.Enabled = have && e != null && plan!.Entries.IndexOf(e) > 0;
+        downButton.Enabled = have && e != null && plan!.Entries.IndexOf(e) < plan.Entries.Count - 1;
+        hashButton.Enabled = have && e?.NewIso != null;
+        countdownSeconds.Enabled = !busy && countdownCheck.Checked;
+        freshButton.Visible = plan is { Fresh: false };
+        freshButton.Enabled = !busy;
+
+        applyButton.Text = plan is { Fresh: false } ? "Apply changes" : "Build USB";
+        applyButton.Enabled = have && plan!.HasChanges;
+
+        if (plan == null) { spaceLabel.Text = ""; return; }
+        var sp = plan.PlanSpace();
+        long free = sp.FreeAfter.Sum(f => f.Length);
+        spaceLabel.Text = sp.Errors.Count > 0
+            ? sp.Errors[0]
+            : $"Free space on the drive after this: {Format.Size(free)}" +
+              (sp.FreeAfter.Count > 1 ? $" (largest single space {Format.Size(Layout.Largest(sp.FreeAfter))})" : "");
+        spaceLabel.ForeColor = sp.Errors.Count > 0 ? Color.Firebrick : SystemColors.ControlText;
+    }
+
+    void SetBusy(bool on)
+    {
+        busy = on;
+        UseWaitCursor = on;
+        UpdateButtons();
+    }
+
+    // ================================================================= apply
+
+    async void Apply()
+    {
+        if (plan == null) return;
+        var problems = await Task.Run(() => plan.Validate(full: true));
         if (problems.Count > 0)
         {
-            MessageBox.Show(this, string.Join("\n", problems), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, string.Join("\n\n", problems), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        string menu = string.Join("\n", isos.Select((iso, i) => $"  {i + 1}. {iso.MenuName}"));
-        var answer = MessageBox.Show(this,
-            $"EVERYTHING on this drive will be erased:\n\n  {disk}\n\nBoot menu:\n{menu}\n\nContinue?",
-            "Erase USB drive?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-        if (answer != DialogResult.Yes) return;
+        var lines = new List<string>();
+        if (plan.Fresh) lines.Add($"EVERYTHING on this drive will be erased:\n  {plan.Disk}\n");
+        else lines.Add($"Changes to the stick on {plan.Disk}:\n");
+        foreach (var r in plan.Removed) lines.Add($"  Remove: {r.MenuName}");
+        foreach (var e in plan.Entries.Where(e => e.IsReplace)) lines.Add($"  Replace: {e.Existing!.MenuName} with {e.NewIso!.FileName}");
+        foreach (var e in plan.Entries.Where(e => e.IsNew && !plan.Fresh)) lines.Add($"  Add: {e.NewIso!.FileName}");
+        var notChecked = plan.Entries.Where(e => e.NewIso?.HashStatus == HashStatus.NotChecked).Select(e => e.NewIso!.FileName).ToList();
+        lines.Add("\nBoot menu:");
+        for (int i = 0; i < plan.Entries.Count; i++)
+            lines.Add($"  {i + 1}. {GrubConfig.CleanName(plan.Entries[i].MenuName)}{(plan.Entries[i].Id == plan.EffectiveDefault ? "  (default)" : "")}");
+        lines.Add(plan.TimeoutSeconds is int t ? $"  Starts the default after {t} seconds" : "  Waits for a choice");
+        if (notChecked.Count > 0)
+            lines.Add("\nSHA-256 not checked (no expected hash):\n  " + string.Join("\n  ", notChecked));
+        lines.Add("\nContinue?");
 
-        var builder = new Builder();
-        builder.Log += Log;
-        builder.Progress += p => BeginInvoke(new Action(() => progress.Value = Math.Clamp(p, 0, 100)));
+        if (MessageBox.Show(this, string.Join("\n", lines), plan.Fresh ? "Erase USB drive?" : "Apply changes?",
+                MessageBoxButtons.YesNo, plan.Fresh ? MessageBoxIcon.Warning : MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+
+        var applier = new Applier();
+        applier.Log += Log;
+        applier.Progress += p => BeginInvoke(new Action(() => progress.Value = Math.Clamp(p, 0, 100)));
+        var thePlan = plan;
 
         SetBusy(true);
         try
         {
-            await Task.Run(() => builder.Build(disk, isos.ToList()));
+            await Task.Run(() => applier.Apply(thePlan));
             MessageBox.Show(this, "The USB drive is ready.\n\nEject it safely before removing it.", Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            Log("BUILD FAILED: " + ex.Message);
-            MessageBox.Show(this, "The build failed:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, "That didn't finish:\n\n" + ex.Message +
+                "\n\nThe stick's menu only lists ISOs that were written and checked in full.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
             SetBusy(false);
+            OpenSelectedDisk();   // show what's on the stick now
         }
     }
 
     void OpenCommandLine()
     {
         // Opens a command prompt in this .exe's folder showing the command-line help.
-        // It inherits this app's admin rights, so builds can be run from it.
+        // It inherits this app's admin rights, so changes can be made from it.
         string exe = Environment.ProcessPath ?? Application.ExecutablePath;
         Process.Start(new ProcessStartInfo
         {
@@ -246,12 +600,132 @@ public class MainForm : Form
         });
     }
 
-    void SetBusy(bool on)
+    // ================================================================= updates
+
+    void AfterStartup()
     {
-        busy = on;
-        foreach (var c in new Control[] { diskBox, refreshButton, addButton, removeButton, buildButton, isoList })
-            c.Enabled = !on;
-        UseWaitCursor = on;
-        if (!on) UpdateSpace();
+        UpdateService.CleanUpOldVersion();
+
+        // Show what's new once after an update
+        string current = UpdateService.CurrentVersion;
+        if (AppSettings.Existed && settings.LastVersion != current)
+        {
+            string? from = settings.LastVersion != null && UpdateService.IsNewer(current, settings.LastVersion) ? settings.LastVersion : null;
+            var entries = Changelog.Since(from, current);
+            if (entries.Count > 0) ShowWhatsNew(entries, $"Updated to {current}");
+        }
+        settings.LastVersion = current;
+        settings.Save();
+
+        // When to check automatically (like TenantHop):
+        //  - 5 seconds after opening
+        //  - every 5 minutes after a failed check, until one works
+        //  - every 6 hours while open
+        //  - when you come back to the window, if the last good check was over an hour ago
+        //  - after the computer wakes from sleep
+        var first = new System.Windows.Forms.Timer { Interval = 5000 };
+        first.Tick += async (_, _) => { first.Stop(); first.Dispose(); await CheckForUpdates(); };
+        first.Start();
+        updateTimer.Tick += async (_, _) =>
+        {
+            var now = DateTime.Now;
+            if (lastCheckAt != null && !lastCheckOk && now - lastCheckAt >= TimeSpan.FromMinutes(5)) await CheckForUpdates();
+            else if (lastGoodCheck != DateTime.MinValue && now - lastGoodCheck >= TimeSpan.FromHours(6)) await CheckForUpdates();
+        };
+        updateTimer.Start();
+        Activated += async (_, _) =>
+        {
+            if (lastGoodCheck != DateTime.MinValue && DateTime.Now - lastGoodCheck >= TimeSpan.FromHours(1)) await CheckForUpdates();
+        };
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+    }
+
+    void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        BeginInvoke(new Action(async () => { await Task.Delay(15000); await CheckForUpdates(); }));
+    }
+
+    bool checking;
+
+    async Task CheckForUpdates(bool manual = false)
+    {
+        if (!manual && !settings.CheckUpdates) return;
+        if (checking) return;
+        checking = true;
+        try
+        {
+            update = await UpdateService.CheckAsync();
+            lastCheckAt = DateTime.Now;
+            lastCheckOk = true;
+            lastGoodCheck = DateTime.Now;
+            ShowUpdate();
+            if (manual && update == null)
+                MessageBox.Show(this, $"You have the latest version ({UpdateService.CurrentVersion}).", Text,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            lastCheckAt = DateTime.Now;
+            lastCheckOk = false;
+            if (manual)
+                MessageBox.Show(this, "Couldn't check for updates. Check the internet connection and try again.\n\n" + ex.Message,
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { checking = false; }
+    }
+
+    void ShowUpdate()
+    {
+        updateLabel.Visible = update != null;
+        if (update != null)
+            updateLabel.Text = string.IsNullOrEmpty(update.DownloadUrl)
+                ? $"Version {update.Version} is available: open the releases page"
+                : $"Version {update.Version} is available: Update now";
+    }
+
+    async Task InstallUpdate()
+    {
+        if (update == null || installing) return;
+        if (string.IsNullOrEmpty(update.DownloadUrl)) { OpenUrl(update.PageUrl); return; }
+        if (busy)
+        {
+            MessageBox.Show(this, "Wait until the USB drive has finished, then update.", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (plan != null && plan.HasChanges && MessageBox.Show(this,
+                "Updating restarts MultiBoot USB Builder, and changes you haven't applied are lost.\n\nUpdate now?",
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        installing = true;
+        SetBusy(true);
+        try
+        {
+            var p = new Progress<int>(pct => updateLabel.Text = $"Downloading version {update.Version}... {pct}%");
+            await UpdateService.InstallAsync(update, p);
+            updateLabel.Text = "Restarting...";
+            Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            installing = false;
+            SetBusy(false);
+            ShowUpdate();
+            MessageBox.Show(this, "The update didn't install:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    void ShowWhatsNew(List<ChangelogEntry> entries, string title)
+    {
+        if (entries.Count == 0) return;
+        MessageBox.Show(this, Changelog.AsText(entries), title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    static void OpenUrl(string url)
+    {
+        if (!url.StartsWith(UpdateService.ReleasesPage)) return;   // only ever this project's release pages
+        Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
     }
 }

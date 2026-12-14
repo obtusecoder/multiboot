@@ -1,0 +1,368 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+
+namespace MultiBootUSB.Core;
+
+/// <summary>
+/// Carries out a StickPlan. Stick layout (GPT, UEFI only, all FAT32):
+///
+///   MBUSB_BOOT   signed shim + signed GRUB + the menu (EFI\BOOT\grub.cfg),
+///                the stick's contents (mbusb\stick.json) and build logs (mbusb\logs)
+///   one partition per ISO, holding that ISO's files and a marker file \.mbusb\&lt;entry id&gt;
+///
+/// Each menu entry finds its partition by the marker and starts that ISO's own signed
+/// boot file, so Secure Boot checks every step and can stay switched on.
+///
+/// When changing an existing stick, only partitions of ISOs being removed, replaced or
+/// added are touched. The menu is rewritten after each step, so if something fails
+/// halfway the stick still boots everything that's complete.
+/// </summary>
+public class Applier
+{
+    const int SwmPartMiB = 3800;   // size of each split install.wim part
+
+    public event Action<string>? Log;
+    public event Action<int>? Progress;   // 0-100
+
+    readonly StringBuilder logText = new();
+
+    void Say(string msg)
+    {
+        logText.Append($"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
+        Log?.Invoke(msg);
+    }
+
+    public static string ToolVersion =>
+        Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
+
+    public void Apply(StickPlan plan)
+    {
+        string? bootRoot = null;
+        bool autoPlayPaused = false;
+        bool ok = false;
+        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say(plan.Fresh ? $"Building a new stick on {plan.Disk} (everything on it is erased)"
+                       : $"Changing the stick on {plan.Disk}");
+        try
+        {
+            var problems = plan.Validate(full: true);
+            if (problems.Count > 0) throw new InvalidOperationException(string.Join("\n", problems));
+            if (!plan.Fresh && !plan.HasChanges) { Say("Nothing to change."); ok = true; return; }
+
+            CheckSameDisk(plan.Disk);
+            autoPlayPaused = DiskService.PauseAutoPlay();
+            Progress?.Invoke(0);
+
+            var manifest = plan.Fresh
+                ? new StickManifest { StickId = StickPlan.NewId() }
+                : Clone(plan.Opened!.Manifest);
+            manifest.TimeoutSeconds = plan.TimeoutSeconds;
+            manifest.DefaultEntryId = plan.EffectiveDefault;
+
+            // Entries done so far (untouched ones count as done)
+            var done = new Dictionary<string, StickEntry>();
+            foreach (var e in plan.Entries.Where(e => !e.NeedsWrite)) done[e.Id] = e.Existing!;
+
+            // ---- 1. Make room
+            int disk = plan.Disk.Number;
+            if (plan.Fresh)
+            {
+                Say("Erasing the USB drive...");
+                DiskService.WipeToGpt(disk);
+                var sp0 = plan.PlanSpace(new List<PartInfo>());
+                var boot = DiskService.CreateFat32(disk, sp0.BootOffset!.Value, StickPlan.BootPartitionMiB * Format.MiB, StickStore.BootLabel);
+                bootRoot = boot.Letter + @":\";
+                WriteBootFiles(bootRoot);
+            }
+            else
+            {
+                bootRoot = DiskService.EnsureLetter(disk, plan.Opened!.BootPartition.Guid).Letter + @":\";
+                foreach (var r in plan.Removed)
+                {
+                    Say($"Removing \"{r.MenuName}\" ({r.IsoFileName})");
+                    DiskService.RemovePartition(disk, r.PartitionGuid);
+                }
+            }
+
+            var space = plan.PlanSpace(plan.Fresh ? new List<PartInfo>() : DiskService.GetPartitions(disk));
+            if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
+
+            foreach (var e in plan.Entries.Where(e => e.IsReplace && !space.InPlace.Contains(e.Id)))
+            {
+                Say($"Removing the old partition of \"{e.Existing!.MenuName}\" (the new ISO needs more room)");
+                DiskService.RemovePartition(disk, e.Existing.PartitionGuid);
+            }
+
+            // The menu now shows only what's complete, so the stick boots if a later step fails
+            SaveMenu(bootRoot, manifest, plan, done);
+
+            // ---- 2. Write each new or replacement ISO
+            var writes = plan.Entries.Where(e => e.NeedsWrite).ToList();
+            long totalWork = Math.Max(1, writes.Sum(e => e.NewIso!.ContentBytes) * 2);   // copy + verify
+            long workDone = 0;
+            var usedLabels = new HashSet<string>(done.Values.Select(v => v.FatLabel), StringComparer.OrdinalIgnoreCase)
+                { StickStore.BootLabel };
+
+            for (int i = 0; i < writes.Count; i++)
+            {
+                var e = writes[i];
+                var iso = e.NewIso!;
+                string label = UniqueLabel(FatLabel(iso), usedLabels);
+                usedLabels.Add(label);
+
+                Say($"[{i + 1}/{writes.Count}] \"{GrubConfig.CleanName(e.MenuName)}\" from {iso.FileName}");
+                Say($"    SHA-256 {iso.Sha256}: {HashLine(iso)}");
+
+                PartInfo part = space.InPlace.Contains(e.Id)
+                    ? DiskService.Reformat(disk, e.Existing!.PartitionGuid, label)
+                    : DiskService.CreateFat32(disk, space.NewOffsets[e.Id], e.NeededBytes, label);
+                string target = part.Letter + @":\";
+
+                long baseWork = workDone;
+                var written = WriteIso(e, iso, target, label, b => Report(baseWork + b, totalWork));
+                workDone += iso.ContentBytes;
+
+                Say("    Checking what was written...");
+                DiskService.Flush(new[] { part.Letter });
+                long verifyBase = workDone;
+                var bad = FileCopier.Verify(written, b => Report(verifyBase + b, totalWork), Say);
+                workDone += iso.ContentBytes;
+                if (bad.Count > 0)
+                    throw new InvalidOperationException(
+                        $"{bad.Count} file(s) read back from the USB drive don't match what was written " +
+                        $"(first: {bad[0]}). The USB drive may be faulty.");
+                Say($"    Verified {written.Count} files.");
+
+                done[e.Id] = new StickEntry
+                {
+                    Id = e.Id,
+                    MenuName = GrubConfig.CleanName(e.MenuName),
+                    IsoFileName = iso.FileName,
+                    IsoSha256 = iso.Sha256,
+                    HashStatus = iso.HashStatus,
+                    HashSource = iso.ExpectedSource,
+                    IsWindows = iso.IsWindows,
+                    OriginalLabel = iso.VolumeLabel,
+                    FatLabel = label,
+                    PartitionGuid = part.Guid,
+                    PartitionBytes = part.Size,
+                    ContentBytes = iso.ContentBytes,
+                    WrittenUtc = DateTime.UtcNow,
+                };
+                SaveMenu(bootRoot, manifest, plan, done);
+            }
+
+            // ---- 3. Final menu and boot files
+            Say("Writing the boot menu...");
+            WriteBootFiles(bootRoot);
+            SaveMenu(bootRoot, manifest, plan, done);
+            Progress?.Invoke(100);
+            Say("Done. Eject the USB drive safely before removing it.");
+            ok = true;
+        }
+        catch (Exception ex)
+        {
+            Say("FAILED: " + ex.Message);
+            throw;
+        }
+        finally
+        {
+            if (autoPlayPaused) DiskService.ResumeAutoPlay();
+            SaveLog(bootRoot, ok);
+        }
+    }
+
+    void Report(long work, long total) => Progress?.Invoke((int)Math.Clamp(100.0 * work / total, 0, 99));
+
+    static void CheckSameDisk(UsbDisk disk)
+    {
+        // Disk numbers can change if drives are unplugged/replugged, so check the
+        // number still points at the same USB drive that was picked.
+        var now = DiskService.ListUsbDisks().FirstOrDefault(d => d.Number == disk.Number);
+        if (now == null || now.SizeBytes != disk.SizeBytes || now.Name != disk.Name)
+            throw new InvalidOperationException("The selected USB drive has changed or been removed. Refresh and try again.");
+    }
+
+    static string HashLine(IsoImage iso) => iso.HashStatus switch
+    {
+        HashStatus.Verified => $"matches {iso.ExpectedSource}",
+        HashStatus.Mismatch => $"DOES NOT MATCH {iso.ExpectedSource}",
+        _ => "not checked (no expected hash given)",
+    };
+
+    List<WrittenFile> WriteIso(PlanEntry e, IsoImage iso, string target, string label, Action<long> progress)
+    {
+        var copier = new FileCopier();
+        copier.Progress += progress;
+        int patched = 0;
+        bool labelChanged = !string.IsNullOrEmpty(iso.VolumeLabel) && iso.VolumeLabel != label;
+        if (labelChanged)
+        {
+            copier.Patch = (src, data) =>
+            {
+                var r = FileCopier.ReplaceLabel(src, data, iso.VolumeLabel, label);
+                if (r != null)
+                {
+                    patched++;
+                    Say($"    Updated the volume label in {Path.GetFileName(src)}");
+                }
+                return r;
+            };
+        }
+
+        string src = IsoService.Mount(iso.Path);
+        string? temp = null;
+        try
+        {
+            string wim = Path.Combine(src, @"sources\install.wim");
+            foreach (var file in new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                // install.wim over 4 GB is split with DISM below instead of copied
+                if (iso.NeedsWimSplit && file.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)) continue;
+                copier.Copy(file.FullName, Path.Combine(target, Path.GetRelativePath(src, file.FullName)));
+            }
+
+            if (iso.NeedsWimSplit)
+            {
+                // Split on this PC first, then copy the parts like any other file, so they get verified too
+                Say($"    Splitting install.wim ({Format.Size(iso.WimBytes)}) into FAT32-sized parts...");
+                temp = Path.Combine(Path.GetTempPath(), "MultiBootUSB", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(temp);
+                RunDism($"/Split-Image /ImageFile:\"{wim}\" /SWMFile:\"{Path.Combine(temp, "install.swm")}\" /FileSize:{SwmPartMiB}");
+                foreach (var part in Directory.GetFiles(temp, "install*.swm").OrderBy(p => p))
+                    copier.Copy(part, Path.Combine(target, "sources", Path.GetFileName(part)));
+            }
+        }
+        finally
+        {
+            IsoService.Dismount(iso.Path);
+            if (temp != null) try { Directory.Delete(temp, true); } catch { /* temp clean-up only */ }
+        }
+
+        // Marker file the boot menu uses to find this partition
+        copier.WriteBytes(Path.Combine(target, ".mbusb", e.Id), Encoding.UTF8.GetBytes(GrubConfig.CleanName(e.MenuName)));
+
+        if (labelChanged)
+        {
+            Say($"    Volume label: {label} (the ISO's own label \"{iso.VolumeLabel}\" doesn't fit FAT32)");
+            if (patched == 0 && !iso.IsWindows)
+                Say("    WARNING: no boot config mentioned the old label. If this ISO looks for its label, it may not boot.");
+        }
+        return copier.Written;
+    }
+
+    static void RunDism(string args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "dism.exe"),
+            Arguments = args,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start DISM.");
+        var errTask = p.StandardError.ReadToEndAsync();
+        string output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        if (p.ExitCode != 0)
+            throw new InvalidOperationException($"DISM failed (exit code {p.ExitCode}):\n{(output + errTask.Result).Trim()}");
+    }
+
+    /// <summary>
+    /// FAT32 volume label: the ISO's own label where possible (some Linux ISOs look for it),
+    /// in capitals and cut to the 11-character FAT limit.
+    /// </summary>
+    public static string FatLabel(IsoImage iso)
+    {
+        string src = string.IsNullOrWhiteSpace(iso.VolumeLabel) ? iso.DefaultMenuName : iso.VolumeLabel;
+        var chars = src.ToUpperInvariant()
+            .Select(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-' ? c : '_')
+            .ToArray();
+        string label = new string(chars);
+        if (label.Length == 0) label = "ISO";
+        return label.Length > 11 ? label[..11] : label;
+    }
+
+    /// <summary>Two partitions with the same label would confuse ISOs that look for their label.</summary>
+    public static string UniqueLabel(string label, ISet<string> used)
+    {
+        if (!used.Contains(label)) return label;
+        for (int n = 2; n < 100; n++)
+        {
+            string suffix = "_" + n;
+            string candidate = (label.Length + suffix.Length > 11 ? label[..(11 - suffix.Length)] : label) + suffix;
+            if (!used.Contains(candidate)) return candidate;
+        }
+        return label;
+    }
+
+    /// <summary>Writes the menu and stick.json, listing only entries that are complete, in menu order.</summary>
+    void SaveMenu(string bootRoot, StickManifest manifest, StickPlan plan, Dictionary<string, StickEntry> done)
+    {
+        manifest.Entries = plan.Entries.Where(e => done.ContainsKey(e.Id))
+            .Select(e => { var s = done[e.Id]; s.MenuName = GrubConfig.CleanName(e.MenuName); return s; })
+            .ToList();
+        if (!manifest.Entries.Any(x => x.Id == manifest.DefaultEntryId))
+            manifest.DefaultEntryId = plan.EffectiveDefault != null && done.ContainsKey(plan.EffectiveDefault)
+                ? plan.EffectiveDefault : manifest.Entries.FirstOrDefault()?.Id;
+        manifest.ToolVersion = ToolVersion;
+        manifest.UpdatedUtc = DateTime.UtcNow;
+
+        var copier = new FileCopier();
+        copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\grub.cfg"), new UTF8Encoding(false).GetBytes(GrubConfig.Make(manifest)));
+        copier.WriteBytes(Path.Combine(bootRoot, StickStore.ManifestPath), JsonSerializer.SerializeToUtf8Bytes(manifest, StickStore.Json));
+        DiskService.Flush(new[] { bootRoot[..1] });
+        var bad = FileCopier.Verify(copier.Written, null, null);
+        if (bad.Count > 0) throw new InvalidOperationException("The boot menu didn't read back correctly from the USB drive.");
+    }
+
+    void WriteBootFiles(string bootRoot)
+    {
+        // shim is what the firmware starts (signed by Microsoft); it then starts GRUB.
+        // Written every time, so the stick gets the boot files bundled in this version.
+        var copier = new FileCopier();
+        foreach (var (res, name) in new[] { ("shimx64.efi", "BOOTX64.EFI"), ("grubx64.efi", "grubx64.efi"), ("mmx64.efi", "mmx64.efi") })
+            copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT", name), Resource("BootFiles." + res));
+        DiskService.Flush(new[] { bootRoot[..1] });
+        var bad = FileCopier.Verify(copier.Written, null, null);
+        if (bad.Count > 0) throw new InvalidOperationException("The boot files didn't read back correctly from the USB drive.");
+    }
+
+    static byte[] Resource(string name)
+    {
+        using var res = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)
+                        ?? throw new InvalidOperationException($"Bundled file {name} is missing from the .exe.");
+        using var ms = new MemoryStream();
+        res.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    void SaveLog(string? bootRoot, bool ok)
+    {
+        if (bootRoot == null || !Directory.Exists(bootRoot))
+        {
+            Log?.Invoke("(The log could not be saved to the stick: the stick's boot partition wasn't created.)");
+            return;
+        }
+        try
+        {
+            string dir = Path.Combine(bootRoot, StickStore.LogsFolder);
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(ok ? "" : "_FAILED")}.log");
+            File.WriteAllText(file, logText.ToString(), new UTF8Encoding(false));
+            DiskService.Flush(new[] { bootRoot[..1] });
+            Log?.Invoke($"Log saved on the stick: {Path.Combine(StickStore.LogsFolder, Path.GetFileName(file))}");
+        }
+        catch (Exception ex)
+        {
+            Log?.Invoke("(The log could not be saved to the stick: " + ex.Message + ")");
+        }
+    }
+
+    static StickManifest Clone(StickManifest m) =>
+        JsonSerializer.Deserialize<StickManifest>(JsonSerializer.Serialize(m, StickStore.Json), StickStore.Json)!;
+}

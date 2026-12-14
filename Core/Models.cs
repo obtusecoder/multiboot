@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace MultiBootUSB.Core;
 
 /// <summary>A USB disk that can be used as the target.</summary>
@@ -11,14 +13,26 @@ public class UsbDisk
         $"Disk {Number}: {Name} ({Format.Size(SizeBytes)})";
 }
 
-/// <summary>An ISO the user has added, plus what was found inside it.</summary>
+/// <summary>One partition on the USB disk, as Windows reports it.</summary>
+public class PartInfo
+{
+    public int Number { get; set; }
+    public long Offset { get; set; }
+    public long Size { get; set; }
+    public string Guid { get; set; } = "";
+    public string Letter { get; set; } = "";   // "" when it has no drive letter
+    public string Label { get; set; } = "";
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum HashStatus { NotChecked, Verified, Mismatch }
+
+/// <summary>An ISO file the user has picked, plus what was found inside it.</summary>
 public class IsoImage
 {
     public string Path { get; set; } = "";
     public string FileName => System.IO.Path.GetFileName(Path);
-
-    /// <summary>Text shown in the boot menu (the ISO file name without .iso).</summary>
-    public string MenuName => System.IO.Path.GetFileNameWithoutExtension(Path);
+    public string DefaultMenuName => System.IO.Path.GetFileNameWithoutExtension(Path);
 
     public string VolumeLabel { get; set; } = "";
     public long ContentBytes { get; set; }
@@ -28,11 +42,61 @@ public class IsoImage
     public long WimBytes { get; set; }
     public bool NeedsWimSplit => IsWindows && WimBytes >= Format.Fat32MaxFile;
 
+    /// <summary>SHA-256 of the ISO file itself, worked out when it was added.</summary>
+    public string Sha256 { get; set; } = "";
+
+    /// <summary>The SHA-256 it should have: pasted by the user or read from a checksum file.</summary>
+    public string? ExpectedSha256 { get; set; }
+    public string ExpectedSource { get; set; } = "";
+
+    public HashStatus HashStatus =>
+        string.IsNullOrEmpty(ExpectedSha256) ? HashStatus.NotChecked
+        : string.Equals(ExpectedSha256, Sha256, StringComparison.OrdinalIgnoreCase) ? HashStatus.Verified
+        : HashStatus.Mismatch;
+
     public string TypeText => IsWindows ? "Windows" : "Other (UEFI)";
+}
+
+/// <summary>
+/// What's on a stick. Saved as \mbusb\stick.json on the boot partition, so a stick
+/// can be opened again later and changed without rebuilding it.
+/// </summary>
+public class StickManifest
+{
+    public int Version { get; set; } = 1;
+    public string StickId { get; set; } = "";
+    public string ToolVersion { get; set; } = "";
+    public DateTime UpdatedUtc { get; set; }
+
+    /// <summary>Seconds before the default entry starts; null = wait until something is picked.</summary>
+    public int? TimeoutSeconds { get; set; }
+    public string? DefaultEntryId { get; set; }
+
+    /// <summary>In boot menu order.</summary>
+    public List<StickEntry> Entries { get; set; } = new();
+}
+
+public class StickEntry
+{
+    public string Id { get; set; } = "";
+    public string MenuName { get; set; } = "";
+    public string IsoFileName { get; set; } = "";
+    public string IsoSha256 { get; set; } = "";
+    public HashStatus HashStatus { get; set; }
+    public string HashSource { get; set; } = "";
+    public bool IsWindows { get; set; }
+    public string OriginalLabel { get; set; } = "";
+    public string FatLabel { get; set; } = "";
+    public string PartitionGuid { get; set; } = "";
+    public long PartitionBytes { get; set; }
+    public long ContentBytes { get; set; }
+    public DateTime WrittenUtc { get; set; }
 }
 
 public static class Format
 {
+    public const long MiB = 1024 * 1024;
+
     /// <summary>Largest file FAT32 can store (4 GiB - 1 byte).</summary>
     public const long Fat32MaxFile = 4L * 1024 * 1024 * 1024 - 1;
 
@@ -42,4 +106,11 @@ public static class Format
         if (gb >= 1) return $"{gb:0.0} GB";
         return $"{bytes / 1024.0 / 1024:0} MB";
     }
+
+    public static string Hash(HashStatus s) => s switch
+    {
+        HashStatus.Verified => "Verified",
+        HashStatus.Mismatch => "MISMATCH",
+        _ => "Not checked",
+    };
 }

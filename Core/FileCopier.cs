@@ -1,0 +1,178 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace MultiBootUSB.Core;
+
+/// <summary>A file written to the stick and the SHA-256 of what was written.</summary>
+public record WrittenFile(string Path, long Length, string Sha256);
+
+/// <summary>
+/// Copies files to the stick while working out each file's SHA-256, then reads them
+/// back from the stick to check they match ("verify after writing").
+/// </summary>
+public class FileCopier
+{
+    const int Chunk = 4 * 1024 * 1024;
+    readonly byte[] buffer = new byte[Chunk];
+
+    public List<WrittenFile> Written { get; } = new();
+    public long BytesDone { get; private set; }
+    public event Action<long>? Progress;
+
+    /// <summary>Changes made to a file's contents on the way (used to update volume labels).</summary>
+    public Func<string, byte[], byte[]?>? Patch { get; set; }
+
+    /// <summary>Copies one file. If Patch changes it, the changed version is written.</summary>
+    public void Copy(string src, string dst)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+        var info = new FileInfo(src);
+
+        if (Patch != null && info.Length <= 1024 * 1024)
+        {
+            byte[] data = File.ReadAllBytes(src);
+            byte[]? changed = Patch(src, data);
+            if (changed != null)
+            {
+                File.WriteAllBytes(dst, changed);
+                Finish(dst, changed.Length, SHA256.HashData(changed), info.Length);
+                return;
+            }
+        }
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long total = 0;
+        using (var input = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan))
+        using (var output = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.None, 1))
+        {
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                output.Write(buffer, 0, read);
+                hash.AppendData(buffer, 0, read);
+                total += read;
+                BytesDone += read;
+                Progress?.Invoke(BytesDone);
+            }
+        }
+        Finish(dst, total, hash.GetHashAndReset(), 0);
+    }
+
+    /// <summary>Writes a small file made in memory (menu, marker, settings).</summary>
+    public void WriteBytes(string dst, byte[] data)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+        File.WriteAllBytes(dst, data);
+        Finish(dst, data.Length, SHA256.HashData(data), 0);
+    }
+
+    void Finish(string dst, long length, byte[] sha, long progressBytes)
+    {
+        // Files on an ISO are read-only; clear that so the stick can be wiped/edited later
+        File.SetAttributes(dst, FileAttributes.Normal);
+        Written.Add(new WrittenFile(dst, length, Convert.ToHexString(sha).ToLowerInvariant()));
+        if (progressBytes > 0)
+        {
+            BytesDone += progressBytes;
+            Progress?.Invoke(BytesDone);
+        }
+    }
+
+    /// <summary>
+    /// Reads every written file back from the stick and compares its SHA-256 with what was
+    /// written. Reads bypass Windows' memory cache, so the data really comes from the stick.
+    /// Returns the files that don't match (empty = all good).
+    /// </summary>
+    public static List<string> Verify(IEnumerable<WrittenFile> files, Action<long>? progress, Action<string>? log)
+    {
+        var bad = new List<string>();
+        long done = 0;
+        bool warnedCache = false;
+        foreach (var f in files)
+        {
+            try
+            {
+                var (len, sha) = ReadBack(f.Path, b => { done += b; progress?.Invoke(done); }, ref warnedCache, log);
+                if (len != f.Length || sha != f.Sha256) bad.Add(f.Path);
+            }
+            catch (Exception ex)
+            {
+                bad.Add($"{f.Path} ({ex.Message})");
+            }
+        }
+        return bad;
+    }
+
+    const FileOptions NoBuffering = (FileOptions)0x20000000;   // FILE_FLAG_NO_BUFFERING
+
+    static unsafe (long, string) ReadBack(string path, Action<long> onBytes, ref bool warnedCache, Action<string>? log)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long total = 0;
+
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle;
+        bool direct = true;
+        try
+        {
+            handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, NoBuffering);
+        }
+        catch (ArgumentException)
+        {
+            // Shouldn't happen on Windows, but if uncached reads aren't allowed, fall back
+            direct = false;
+            handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!warnedCache)
+            {
+                log?.Invoke("    (Note: reading back through Windows' cache; the check is less strict.)");
+                warnedCache = true;
+            }
+        }
+
+        // Uncached reads need a buffer lined up on a sector boundary; 4096 suits every drive
+        void* mem = NativeMemory.AlignedAlloc(Chunk, 4096);
+        try
+        {
+            using (handle)
+            {
+                var span = new Span<byte>(mem, Chunk);
+                long length = RandomAccess.GetLength(handle);
+                while (total < length)
+                {
+                    int read = RandomAccess.Read(handle, span, total);
+                    if (read <= 0) break;
+                    int use = (int)Math.Min(read, length - total);
+                    hash.AppendData(span[..use]);
+                    total += use;
+                    onBytes(use);
+                    if (read < Chunk && direct) break;
+                }
+            }
+        }
+        finally
+        {
+            NativeMemory.AlignedFree(mem);
+        }
+        return (total, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+    }
+
+    /// <summary>
+    /// Some Linux ISOs (Fedora and others) find their files by the ISO's volume label, written
+    /// into their boot config files. FAT32 labels are at most 11 characters and upper case, so
+    /// the stick's label can differ. This rewrites the old label to the new one in those files.
+    /// Returns null when the file doesn't need changing.
+    /// </summary>
+    public static byte[]? ReplaceLabel(string fileName, byte[] data, string oldLabel, string newLabel)
+    {
+        if (string.IsNullOrEmpty(oldLabel) || oldLabel == newLabel) return null;
+        string ext = Path.GetExtension(fileName).ToLowerInvariant();
+        if (ext != ".cfg" && ext != ".conf") return null;
+
+        // Latin-1 maps every byte to one character and back, so nothing else in the file changes
+        string text = Encoding.Latin1.GetString(data);
+        string result = text;
+        foreach (var variant in new[] { oldLabel.Replace(" ", "\\x20"), oldLabel.Replace(" ", "\\040"), oldLabel }.Distinct())
+            result = result.Replace(variant, newLabel, StringComparison.Ordinal);
+        return result == text ? null : Encoding.Latin1.GetBytes(result);
+    }
+}
