@@ -262,17 +262,52 @@ public class Applier
         }
     }
 
-    /// <summary>Removes the stick's drive letters so plugging it in doesn't open a window per partition.</summary>
+    /// <summary>
+    /// Keeps the stick out of Explorer. The boot menu partition and ISOs that don't boot through
+    /// Windows (Linux etc.) get the GPT "no drive letter" flag, so no PC gives them a letter.
+    /// Windows-based ISOs (installers, WinPE tools like Strelec) need a letter at boot, so they keep
+    /// theirs elsewhere. On this PC every letter is then removed (Windows remembers that).
+    /// </summary>
     void HideFromExplorer(int disk)
     {
         try
         {
+            var stick = StickStore.TryOpen(disk);
+            if (stick != null)
+            {
+                var flags = new List<(string Guid, bool NoLetter)> { (stick.BootPartition.Guid, true) };
+                bool learned = false;
+                foreach (var e in stick.Manifest.Entries)
+                {
+                    if (!stick.Partitions.Any(p => p.Guid.Equals(e.PartitionGuid, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (e.NeedsDriveLetter == null)
+                    {
+                        // Stick from before 0.3.4: look at the partition's files to tell
+                        var part = DiskService.EnsureLetter(disk, e.PartitionGuid);
+                        e.NeedsDriveLetter = IsoService.IsWindowsBased(part.Letter + @":\");
+                        learned = true;
+                    }
+                    flags.Add((e.PartitionGuid, e.NeedsDriveLetter != true));
+                }
+                DiskService.SetNoDriveLetter(disk, flags);
+                if (learned)
+                {
+                    var boot = DiskService.EnsureLetter(disk, stick.BootPartition.Guid);
+                    File.WriteAllBytes(Path.Combine(boot.Letter + @":\", StickStore.ManifestPath),
+                        JsonSerializer.SerializeToUtf8Bytes(stick.Manifest, StickStore.Json));
+                    DiskService.Flush(new[] { boot.Letter });
+                }
+                var keep = stick.Manifest.Entries.Where(e => e.NeedsDriveLetter == true).Select(e => e.MenuName).ToList();
+                Log?.Invoke("No drive letters on any PC for the boot menu" +
+                            (keep.Count < stick.Manifest.Entries.Count ? " and the non-Windows ISOs" : "") + "." +
+                            (keep.Count > 0 ? $" Windows-based ISOs keep a letter on other PCs (they need it at boot): {string.Join(", ", keep)}." : ""));
+            }
             DiskService.RemoveDriveLetters(disk);
-            Log?.Invoke("Drive letters removed from the stick's partitions, so Windows won't open a window for each one.");
+            Log?.Invoke("Drive letters removed on this PC, so plugging the stick in here opens nothing.");
         }
         catch (Exception ex)
         {
-            Log?.Invoke("(Couldn't remove the stick's drive letters: " + ex.Message + ")");
+            Log?.Invoke("(Couldn't finish hiding the stick from Explorer: " + ex.Message + ")");
         }
     }
 
@@ -459,6 +494,7 @@ public class Applier
                 HashStatus = iso.HashStatus,
                 HashSource = iso.ExpectedSource,
                 IsWindows = iso.IsWindows,
+                NeedsDriveLetter = iso.WindowsBased,
                 Editions = iso.NeedsEsdConvert ? iso.KeptEditions.Select(k => k.Name).ToList() : new(),
                 OriginalLabel = iso.VolumeLabel,
                 FatLabel = label,

@@ -41,6 +41,12 @@ public class IsoImage
     public long ContentBytes { get; set; }
     public bool IsWindows { get; set; }
 
+    /// <summary>
+    /// Boots Windows' own boot manager (Windows installers, WinPE tools such as Strelec). These need
+    /// a drive letter at boot to find their files; everything else on the stick is kept letter-free.
+    /// </summary>
+    public bool WindowsBased { get; set; }
+
     /// <summary>Windows install.wim over 4 GB, which gets split into .swm parts for FAT32.</summary>
     public long WimBytes { get; set; }
     public bool NeedsWimSplit => IsWindows && WimBytes >= Format.Fat32MaxFile;
@@ -126,6 +132,8 @@ public class StickEntry
     public HashStatus HashStatus { get; set; }
     public string HashSource { get; set; } = "";
     public bool IsWindows { get; set; }
+    /// <summary>Needs a drive letter at boot (Windows/WinPE based). Null on sticks from before 0.3.4: worked out from its files.</summary>
+    public bool? NeedsDriveLetter { get; set; }
     /// <summary>Windows editions kept when install.esd was converted (empty = all, or not applicable).</summary>
     public List<string> Editions { get; set; } = new();
     public string OriginalLabel { get; set; } = "";

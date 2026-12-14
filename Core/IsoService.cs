@@ -80,6 +80,7 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
             string wim = Path.Combine(root, @"sources\install.wim");
             string esd = Path.Combine(root, @"sources\install.esd");
             iso.IsWindows = File.Exists(wim) || File.Exists(esd);
+            iso.WindowsBased = IsWindowsBased(root);
             if (File.Exists(wim)) iso.WimBytes = new FileInfo(wim).Length;
             if (File.Exists(esd)) iso.EsdBytes = new FileInfo(esd).Length;
 
@@ -144,6 +145,12 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
         if (list.Count == 0) throw new InvalidOperationException($"Couldn't read the Windows editions in {Path.GetFileName(imagePath)}.");
         return list;
     }
+
+    /// <summary>True when these files boot through Windows' boot manager (installers, WinPE tools).</summary>
+    public static bool IsWindowsBased(string root) =>
+        File.Exists(Path.Combine(root, "bootmgr"))
+        || File.Exists(Path.Combine(root, @"EFI\Microsoft\Boot\bootmgfw.efi"))
+        || File.Exists(Path.Combine(root, @"sources\boot.wim"));
 
     public static string Sha256OfFile(string path)
     {

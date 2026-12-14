@@ -47,11 +47,16 @@ possibly faulty.
 
 ### No Explorer windows
 
-After a build, change or boot menu update, the tool removes the drive letters of the stick's
-partitions, so plugging it in doesn't open an Explorer window for each one. Windows remembers this
-on the PC that did it; on other PCs, set AutoPlay for removable drives to "Take no action". (The GPT
-"no drive letter" flag isn't used, because Windows Setup and WinPE tools on the stick would then
-not find their own files.)
+After a build, change or boot menu update:
+
+- The boot menu partition and ISOs that don't boot through Windows (Linux etc.) get the GPT
+  "no drive letter" flag, so no PC gives them a drive letter and they never open in Explorer.
+- Windows-based ISOs (Windows installers, WinPE tools such as Strelec: anything with Windows' boot
+  manager) keep a letter on other PCs, because they need one at boot to find their own files.
+- On the PC that did the work, every drive letter is removed too (Windows remembers this).
+
+Nothing on a USB stick can switch AutoPlay off (Windows ignores autorun.inf on USB drives); on
+other PCs, set AutoPlay for removable drives to "Take no action".
 
 ### Logs
 

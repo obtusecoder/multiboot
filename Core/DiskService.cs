@@ -182,6 +182,19 @@ Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue |
     ForEach-Object {{ Remove-PartitionAccessPath -DiskNumber {disk} -PartitionNumber $_.PartitionNumber -AccessPath ""$($_.DriveLetter):"" }}");
     }
 
+    /// <summary>
+    /// Sets or clears the GPT "no drive letter" flag, which every Windows PC honours: with it set,
+    /// Windows doesn't give the partition a letter when the stick is plugged in.
+    /// Pairs of (partition GUID, keep letter-free) - one PowerShell call for all of them.
+    /// </summary>
+    public static void SetNoDriveLetter(int disk, IEnumerable<(string Guid, bool NoLetter)> parts)
+    {
+        var lines = parts.Select(p =>
+            $"Get-Partition -DiskNumber {disk} | Where-Object {{ $_.Guid -eq {PowerShellRunner.Quote(p.Guid)} }} | " +
+            $"Set-Partition -NoDefaultDriveLetter ${(p.NoLetter ? "true" : "false")}").ToList();
+        if (lines.Count > 0) PowerShellRunner.Run(string.Join("\n", lines));
+    }
+
     /// <summary>Removes one partition's drive letter (after reading from it).</summary>
     public static void RemoveDriveLetter(int disk, string guid)
     {

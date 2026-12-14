@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.3.4",
+    "date": "2026-12-14",
+    "changes": [
+      "The boot menu partition and non-Windows ISOs (Linux etc.) now never get a drive letter on any PC, so they never open in Explorer. Windows-based ISOs (Windows installers, WinPE tools such as Strelec) keep a letter on other PCs because they need it at boot. Use Update boot menu to apply this to an existing stick."
+    ]
+  },
+  {
     "version": "0.3.3",
     "date": "2026-12-14",
     "changes": [
