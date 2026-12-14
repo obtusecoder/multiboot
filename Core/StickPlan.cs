@@ -136,7 +136,8 @@ public class StickPlan
     public SpacePlan PlanSpace(List<PartInfo>? currentPartitions = null)
     {
         var sp = new SpacePlan();
-        var parts = Fresh ? new List<PartInfo>() : (currentPartitions ?? Opened!.Partitions);
+        // The real layout when given (e.g. straight after erasing); otherwise what the plan knows
+        var parts = currentPartitions ?? (Fresh ? new List<PartInfo>() : Opened!.Partitions);
         var dropping = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in Removed) dropping.Add(r.PartitionGuid);
 

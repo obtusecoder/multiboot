@@ -84,13 +84,22 @@ public class Applier
 
             // ---- 1. Make room
             int disk = plan.Disk.Number;
+            SpacePlan space;
             if (plan.Fresh)
             {
                 Step("Erasing the USB drive (diskpart: clean, convert gpt)...");
                 DiskService.WipeToGpt(disk);
+
+                // Plan around whatever Windows left on the erased drive (e.g. a reserved partition)
+                Step("Working out where the partitions go", show: false);
+                var afterWipe = DiskService.GetPartitions(disk);
+                if (afterWipe.Count > 0)
+                    Say($"    The erased drive already has {afterWipe.Count} partition(s) made by Windows; the new ones go after them.");
+                space = plan.PlanSpace(afterWipe);
+                if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
+
                 Step("Creating the boot partition (MBUSB_BOOT)", show: false);
-                var sp0 = plan.PlanSpace(new List<PartInfo>());
-                var boot = DiskService.CreateFat32(disk, sp0.BootOffset!.Value, StickPlan.BootPartitionMiB * Format.MiB, StickStore.BootLabel);
+                var boot = DiskService.CreateFat32(disk, space.BootOffset!.Value, StickPlan.BootPartitionMiB * Format.MiB, StickStore.BootLabel);
                 bootRoot = boot.Letter + @":\";
                 Step("Writing the boot files (shim, GRUB)", show: false);
                 WriteBootFiles(bootRoot);
@@ -104,11 +113,10 @@ public class Applier
                     Step($"Removing \"{r.MenuName}\" ({r.IsoFileName})");
                     DiskService.RemovePartition(disk, r.PartitionGuid);
                 }
+                Step("Working out where the new partitions go", show: false);
+                space = plan.PlanSpace(DiskService.GetPartitions(disk));
+                if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
             }
-
-            Step("Working out where the new partitions go", show: false);
-            var space = plan.PlanSpace(plan.Fresh ? new List<PartInfo>() : DiskService.GetPartitions(disk));
-            if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
 
             foreach (var e in plan.Entries.Where(e => e.IsReplace && !space.InPlace.Contains(e.Id)))
             {

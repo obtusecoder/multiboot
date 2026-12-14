@@ -69,9 +69,9 @@ $d = Get-Disk -Number {disk}
 if ($d.IsOffline)  {{ Set-Disk -Number {disk} -IsOffline $false }}
 if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}");
 
-        // "convert gpt" can add a Microsoft Reserved partition on drives Windows treats as fixed
-        // disks; it's removed so the boot partition comes first. NOERR: carry on if there's none.
-        RunDiskpart($"select disk {disk}\nclean\nconvert gpt\nselect partition 1 noerr\ndelete partition override noerr\nrescan\n");
+        // If "convert gpt" adds a Microsoft Reserved partition (on drives Windows treats as fixed
+        // disks), it's left alone: new partitions are placed after whatever is already there.
+        RunDiskpart($"select disk {disk}\nclean\nconvert gpt\nrescan\n");
 
         // Only reads: confirm the result
         string style = PowerShellRunner.Run($"(Get-Disk -Number {disk}).PartitionStyle");
