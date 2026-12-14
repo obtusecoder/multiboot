@@ -182,14 +182,22 @@ public class ToolsDialog : Form
         else if (plan.ToolsBytes == 0)
             lines.Add($"The tools partition is REMOVED, with its files ({Format.Size(plan.ToolsUsedBytes)}). Copy anything you want to keep off it first.");
         else
-            lines.Add($"Resizing from {Format.Size(cur2.Size)} to {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))}. " +
-                      (plan.ToolsUsedBytes > 0
-                          ? $"When you click Apply changes:\n  1. its files ({Format.Size(plan.ToolsUsedBytes)}) are copied to this PC and checked,\n" +
-                            "  2. the old partition is removed and the new one made at the end of the stick,\n" +
-                            "  3. the files are copied back and checked again.\n" +
-                            $"This PC needs about {Format.Size(plan.ToolsUsedBytes + 512 * Format.MiB)} free. Nothing else on the stick is touched. " +
-                            "If anything goes wrong after step 2, the copy on this PC is kept and the log says where."
-                          : "It's empty, so it's simply remade at the new size.");
+        {
+            string resize = $"Resizing from {Format.Size(cur2.Size)} to {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))}. ";
+            if (plan.ToolsUsedBytes > 0)
+            {
+                string used = Format.Size(plan.ToolsUsedBytes);
+                string need = Format.Size(plan.ToolsUsedBytes + 512 * Format.MiB);
+                resize += "When you click Apply changes:\n" +
+                          "  1. its files (" + used + ") are copied to this PC and checked,\n" +
+                          "  2. the old partition is removed and the new one made at the end of the stick,\n" +
+                          "  3. the files are copied back and checked again.\n" +
+                          "This PC needs about " + need + " free. Nothing else on the stick is touched. " +
+                          "If anything goes wrong after step 2, the copy on this PC is kept and the log says where.";
+            }
+            else resize += "It's empty, so it's simply remade at the new size.";
+            lines.Add(resize);
+        }
 
         guide.Text = string.Join("\n\n", lines);
         guide.ForeColor = sp.Errors.Count > 0 ? Color.Firebrick : SystemColors.ControlText;
