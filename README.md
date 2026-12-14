@@ -71,6 +71,5 @@ shim is BSD-licensed; GRUB is GPLv3. Their source code is available from Ubuntu
 
 ## Automatic builds
 
-Every push to `main` builds the .exe with GitHub Actions (`.github/workflows/build.yml`).
-Download it from the **Actions** tab: open the latest "Build exe" run and get the
-**MultiBootUSB** artifact.
+Every push to `main` builds the .exe with GitHub Actions (`.github/workflows/build.yml`)
+and puts it on the **Latest build** release. Download it from the repo's **Releases** page.
