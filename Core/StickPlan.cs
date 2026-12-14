@@ -20,7 +20,7 @@ public class PlanEntry
 
     public string StatusText => IsNew ? "New" : IsReplace ? "Replace" : "On stick";
     public string HashText => Format.Hash(NewIso?.HashStatus ?? Existing!.HashStatus);
-    public string SizeText => Format.Size(NewIso?.OnStickBytes ?? Existing!.ContentBytes);
+    public string SizeText => Format.Size(NewIso?.ContentBytes ?? Existing!.ContentBytes);
     public string FileText => NewIso?.Path ?? Existing!.IsoFileName;
 }
 
@@ -41,7 +41,7 @@ public class SpacePlan
 public class StickPlan
 {
     public const int BootPartitionMiB = 64;
-    const long Fat32MaxVolume = 32L * 1024 * Format.MiB;   // Windows won't format FAT32 above 32 GB
+    public const long Fat32MaxVolume = 32L * 1024 * Format.MiB;   // Windows won't format FAT32 above 32 GB
     const int MaxEntries = 20;                             // each needs a drive letter while writing
 
     public UsbDisk Disk { get; init; } = new();

@@ -98,7 +98,6 @@ public class Applier
 
             // ---- 1. Make room
             int disk = plan.Disk.Number;
-            SpacePlan space;
             if (plan.Fresh)
             {
                 ct.ThrowIfCancellationRequested();
@@ -111,12 +110,14 @@ public class Applier
                 var afterWipe = DiskService.GetPartitions(disk);
                 if (afterWipe.Count > 0)
                     Say($"    The erased drive already has {afterWipe.Count} partition(s) made by Windows; the new ones go after them.");
-                space = plan.PlanSpace(afterWipe);
-                if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
+                // Only the boot partition is placed now; each ISO gets its place once its real size is known
+                var free = Layout.FreeExtents(plan.Disk.SizeBytes, afterWipe.Select(p => (p.Offset, p.Size)));
+                long bootOffset = Layout.Take(free, StickPlan.BootPartitionMiB * Format.MiB)
+                    ?? throw new InvalidOperationException("The USB drive is too small.");
 
                 Step("Creating the boot partition (MBUSB_BOOT)", show: false);
                 SetActivity("Creating the boot partition", false);
-                var boot = DiskService.CreateFat32(disk, space.BootOffset!.Value, StickPlan.BootPartitionMiB * Format.MiB, StickStore.BootLabel);
+                var boot = DiskService.CreateFat32(disk, bootOffset, StickPlan.BootPartitionMiB * Format.MiB, StickStore.BootLabel);
                 bootRoot = boot.Letter + @":\";
                 Step("Writing the boot files (shim, GRUB)", show: false);
                 WriteBootFiles(bootRoot);
@@ -132,9 +133,6 @@ public class Applier
                     SetActivity($"Removing {r.MenuName}", false);
                     DiskService.RemovePartition(disk, r.PartitionGuid);
                 }
-                Step("Working out where the new partitions go", show: false);
-                space = plan.PlanSpace(DiskService.GetPartitions(disk));
-                if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
             }
 
             // The menu now shows only what's complete, so the stick boots if a later step fails
@@ -237,7 +235,7 @@ public class Applier
 
         Step($"Mounting {iso.FileName}", show: false);
         SetActivity($"Preparing {what}", false, "Opening the ISO");
-        string src = IsoService.Mount(iso.Path);
+        var (src, wasMounted) = IsoService.MountForUse(iso.Path);
         try
         {
             // ---- a. Windows image prepared on this PC first, so the partition can be made the size it needs
@@ -258,9 +256,17 @@ public class Applier
             {
                 // An .esd can't be split, so the editions to keep are converted to .wim, then split
                 Step($"Converting install.esd of {iso.FileName} to install.wim", show: false);
-                temp = MakeTemp((long)(iso.EsdBytes * IsoImage.EsdToWimGrowth * 2) + Format.MiB * 1024);
+                // Room for the converted .wim and its split parts at the same time, with a margin
+                temp = MakeTemp((long)(iso.EsdBytes * 2.2 * 2) + Format.MiB * 1024);
                 string tempWim = Path.Combine(temp, "install.wim");
+                if (iso.Editions.Count == 0)
+                {
+                    // Editions couldn't be read when the ISO was added: read them now and keep them all
+                    iso.Editions = IsoService.WindowsEditions(esd);
+                    iso.KeepEditions = iso.Editions.Select(x => x.Index).ToHashSet();
+                }
                 var keep = iso.KeptEditions;
+                if (keep.Count == 0) throw new InvalidOperationException($"No Windows editions are chosen for {iso.FileName}. Use Editions... to pick at least one.");
                 Say($"    install.esd ({Format.Size(iso.EsdBytes)}) is too big for FAT32 and can't be split, so it is converted " +
                     $"to install.wim first, keeping {keep.Count} of {iso.Editions.Count} editions: {string.Join(", ", keep.Select(k => k.Name))}.");
                 for (int n = 0; n < keep.Count; n++)
@@ -286,6 +292,9 @@ public class Applier
             // Progress now uses the real size instead of the estimate
             totalWork = Math.Max(1, totalWork + (onStick - iso.OnStickBytes) * 2);
             long needed = Layout.PartitionBytes(onStick);
+            if (needed > StickPlan.Fat32MaxVolume)
+                throw new InvalidOperationException($"{iso.FileName} needs {Format.Size(needed)}, more than the 32 GB a FAT32 partition can be on Windows." +
+                    (iso.NeedsEsdConvert ? " Keep fewer Windows editions (Editions...)." : ""));
             ct.ThrowIfCancellationRequested();
 
             // ---- b. Its partition
@@ -396,7 +405,7 @@ public class Applier
         }
         finally
         {
-            IsoService.Dismount(iso.Path);
+            if (!wasMounted) IsoService.Dismount(iso.Path);
             if (temp != null) try { Directory.Delete(temp, true); } catch { /* temp clean-up only */ }
             if (!complete)
             {

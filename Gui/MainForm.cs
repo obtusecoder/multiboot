@@ -29,6 +29,7 @@ public class MainForm : Form
     readonly Button editionsButton = new() { Text = "Editions...", AutoSize = true };
     readonly Button cancelButton = new() { Text = "Cancel build", AutoSize = true, Visible = false };
     CancellationTokenSource? cancelSource;
+    bool closeWhenStopped;   // the window was closed during a build: close once it has stopped
 
     // --- menu options
     readonly ComboBox defaultBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
@@ -197,9 +198,26 @@ public class MainForm : Form
 
         FormClosing += (_, e) =>
         {
-            if (busy && !installing && MessageBox.Show(this,
-                    "The USB drive is being written. Closing now will leave the change unfinished.\n\nClose anyway?",
-                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            if (closeWhenStopped || installing) return;
+            if (cancelSource != null)
+            {
+                // A build is running: stop it cleanly first, then close
+                e.Cancel = true;
+                if (MessageBox.Show(this,
+                        "A build is running. Stop it and close?\n\nISOs that have finished stay on the stick. " +
+                        "The one in progress is stopped and its partition removed, then the window closes.",
+                        "Stop and close?", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return;
+                closeWhenStopped = true;
+                if (!cancelSource.IsCancellationRequested) cancelSource.Cancel();
+                cancelButton.Enabled = false;
+                cancelButton.Text = "Stopping...";
+                Log("Stopping the build, then closing...");
+                return;
+            }
+            if (busy && MessageBox.Show(this,
+                    "MultiBoot USB Builder is still busy (reading a drive or checking an ISO). Close anyway?",
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 e.Cancel = true;
         };
         FormClosed += (_, _) => SystemEvents.PowerModeChanged -= OnPowerModeChanged;
@@ -216,8 +234,23 @@ public class MainForm : Form
 
     void Log(string msg)
     {
-        if (InvokeRequired) { BeginInvoke(new Action(() => Log(msg))); return; }
+        if (InvokeRequired) { Ui(() => Log(msg)); return; }
+        if (IsDisposed) return;
         logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}{Environment.NewLine}");
+    }
+
+    /// <summary>
+    /// Runs something on the window's thread. If the window is closing or gone, it's skipped:
+    /// a status update must never make the build itself fail.
+    /// </summary>
+    void Ui(Action a)
+    {
+        try
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            BeginInvoke(a);
+        }
+        catch (InvalidOperationException) { /* window closed in the meantime */ }
     }
 
     // ================================================================= drives
@@ -592,8 +625,8 @@ public class MainForm : Form
 
         var applier = new Applier();
         applier.Log += Log;
-        applier.Progress += p => BeginInvoke(new Action(() => progress.Value = Math.Clamp(p, 0, 100)));
-        applier.Status += info => BeginInvoke(new Action(() => ShowStatus(info)));
+        applier.Progress += p => Ui(() => progress.Value = Math.Clamp(p, 0, 100));
+        applier.Status += info => Ui(() => ShowStatus(info));
         var thePlan = plan;
 
         SetBusy(true);
@@ -615,6 +648,10 @@ public class MainForm : Form
             finished = true;
             MessageBox.Show(this, "The USB drive is ready.\n\nEject it safely before removing it.", Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (OperationCanceledException) when (closeWhenStopped)
+        {
+            wasCancelled = true;
         }
         catch (OperationCanceledException)
         {
@@ -647,7 +684,8 @@ public class MainForm : Form
             activityLabel.Text = finished ? "Finished" : wasCancelled ? "Cancelled" : $"Stopped: {lastStatus?.Activity}";
             statsLabel.Text = $"{(finished ? "Took" : "After")} {SpeedMeter.Clock(buildClock.Elapsed)}";
             SetBusy(false);
-            OpenSelectedDisk();   // show what's on the stick now
+            if (closeWhenStopped) BeginInvoke(new Action(Close));
+            else OpenSelectedDisk();   // show what's on the stick now
         }
     }
 

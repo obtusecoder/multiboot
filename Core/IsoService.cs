@@ -10,6 +10,19 @@ public static class IsoService
     /// </summary>
     public static string Mount(string isoPath) => MountWithLabel(isoPath).Root;
 
+    /// <summary>Mounts the ISO; WasMounted = it was already open (e.g. double-clicked), so leave it open afterwards.</summary>
+    public static (string Root, bool WasMounted) MountForUse(string isoPath)
+    {
+        bool was = false;
+        try
+        {
+            was = PowerShellRunner.Run($"(Get-DiskImage -ImagePath {PowerShellRunner.Quote(isoPath)}).Attached")
+                .Trim().Equals("True", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { /* treat as not mounted */ }
+        return (MountWithLabel(isoPath).Root, was);
+    }
+
     /// <summary>Mounts the ISO and returns its drive root and volume label (one PowerShell call).</summary>
     public static (string Root, string Label) MountWithLabel(string isoPath)
     {
@@ -48,6 +61,13 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
         log?.Invoke($"    Working out SHA-256 of {iso.FileName}...");
         var hashTask = Task.Run(() => Sha256OfFile(iso.Path));
 
+        bool wasMounted = false;
+        try
+        {
+            wasMounted = PowerShellRunner.Run($"(Get-DiskImage -ImagePath {PowerShellRunner.Quote(iso.Path)}).Attached")
+                .Trim().Equals("True", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { /* treat as not mounted */ }
         var (root, label) = MountWithLabel(iso.Path);
         try
         {
@@ -77,8 +97,16 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
             // An install.esd that has to be converted: list its editions so some can be left out
             if (iso.NeedsEsdConvert)
             {
-                iso.Editions = WindowsEditions(esd);
-                iso.KeepEditions = IsoImage.DefaultEditions(iso.Editions);
+                try
+                {
+                    iso.Editions = WindowsEditions(esd);
+                    iso.KeepEditions = IsoImage.DefaultEditions(iso.Editions);
+                }
+                catch (Exception ex)
+                {
+                    // Not fatal: the build reads them again and keeps them all
+                    log?.Invoke($"    Couldn't list the Windows editions ({ex.Message}); all editions will be kept.");
+                }
             }
         }
         catch
@@ -88,7 +116,7 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
         }
         finally
         {
-            Dismount(iso.Path);
+            if (!wasMounted) Dismount(iso.Path);
         }
 
         iso.Sha256 = hashTask.GetAwaiter().GetResult();

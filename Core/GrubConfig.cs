@@ -52,8 +52,32 @@ public static class GrubConfig
 
     /// <summary>Menu names can't break the menu: quotes, backslashes and $ are escaped, line breaks removed.</summary>
     public static string Escape(string s) =>
-        s.Replace("\r", " ").Replace("\n", " ")
+        Ascii(s).Replace("\r", " ").Replace("\n", " ")
          .Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$");
+
+    /// <summary>
+    /// The boot menu has no font for accents or symbols (they'd show as ?), so common ones are
+    /// swapped for plain equivalents: dashes, curly quotes, accented letters.
+    /// </summary>
+    public static string Ascii(string s)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (char c in s.Normalize(System.Text.NormalizationForm.FormD))
+        {
+            if (c < 128) { sb.Append(c); continue; }
+            switch (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c))
+            {
+                case System.Globalization.UnicodeCategory.NonSpacingMark: continue;   // accent on the letter before it
+                case System.Globalization.UnicodeCategory.DashPunctuation: sb.Append('-'); continue;
+                case System.Globalization.UnicodeCategory.InitialQuotePunctuation:
+                case System.Globalization.UnicodeCategory.FinalQuotePunctuation:
+                    sb.Append(c is '\u2018' or '\u2019' ? '\'' : '"'); continue;
+                case System.Globalization.UnicodeCategory.SpaceSeparator: sb.Append(' '); continue;
+            }
+            sb.Append(c switch { '\u00DF' => "ss", '\u00E6' => "ae", '\u00C6' => "AE", '\u00F8' => "o", '\u00D8' => "O", '\u2026' => "...", _ => "?" });
+        }
+        return sb.ToString();
+    }
 
     /// <summary>Tidies a menu name typed by the user. Empty means "not allowed".</summary>
     public static string CleanName(string? s)

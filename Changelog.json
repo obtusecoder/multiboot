@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.3.1",
+    "date": "2026-12-14",
+    "changes": [
+      "Fixed: a build could stop with \"not enough free space\" based on the cautious size estimate for Windows images, even when the real image would fit. Only the real size is checked now.",
+      "Fixed: if Windows couldn't list an ISO's editions when it was added, the ISO was refused; now all editions are kept instead. A build can no longer try to convert with no editions chosen.",
+      "Fixed: a converted Windows image bigger than FAT32's 32 GB limit now gives a clear message (keep fewer editions) instead of a Windows error.",
+      "Closing the window during a build now stops the build cleanly first (finished ISOs kept, the unfinished one removed), then closes.",
+      "Fixed: a status update arriving while the window was closing could make the build fail.",
+      "ISOs you had already opened in Explorer are left open after checking or copying them.",
+      "Menu names with dashes, curly quotes or accents are shown with plain equivalents in the boot menu instead of question marks.",
+      "The Size column shows the ISO's own size instead of the estimate used for checking space."
+    ]
+  },
+  {
     "version": "0.3.0",
     "date": "2026-12-14",
     "changes": [

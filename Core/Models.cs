@@ -56,7 +56,7 @@ public class IsoImage
     /// A .wim made from an .esd is bigger (fast compression instead of the .esd's very strong one).
     /// This estimate is only used to check there's room; the partition is made the real size after converting.
     /// </summary>
-    public const double EsdToWimGrowth = 2.0;
+    public const double EsdToWimGrowth = 1.6;
 
     /// <summary>The Windows editions in install.esd (read when it needs converting).</summary>
     public List<WindowsEdition> Editions { get; set; } = new();
