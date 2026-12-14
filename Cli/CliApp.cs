@@ -41,6 +41,9 @@ public static class CliApp
       --computer-name <name>      Windows: computer name
       --edition <home|pro>        Windows: install this edition without asking
       --drivers <folder>          Windows: add the drivers in this folder to Setup (repeatable)
+      --persist <GB|none>         Ubuntu-type ISOs: keep files between starts, in a partition of this
+                                  size (1 GB or more). The menu then has ""keeps your files"" and
+                                  ""fresh (to install)"" lines. Only one entry can keep files.
       --editions <list>           Windows ISOs with a large install.esd: editions to keep,
                                   e.g. ""Home,Pro"" or ""all"" (default: Home and Pro)
 
@@ -49,6 +52,9 @@ public static class CliApp
       --default <position>        entry that starts by default
       --timeout <seconds|off>     countdown before the default starts (off = wait)
       --title ""<text>""            title at the top of the boot menu
+      --persist-entry <entry> <GB|none>   Ubuntu-type entry: saved files (see --persist)
+      --remove-other              remove partitions this app didn't make (Ubuntu makes one by itself
+                                  when started from a stick written by 0.4.2 or earlier)
       --tools <GB|none|max>       tools partition (exFAT, at the end of the stick, keeps its drive
                                   letter): its size in GB, none to remove it, or max for all the
                                   space the ISOs leave. Files on an existing one are moved via
@@ -67,6 +73,7 @@ public static class CliApp
         public string? Hash; public string? Name; public string? Editions;
         public bool AutoSetup; public string? Account; public string? ComputerName; public string? Edition;
         public List<string> Drivers = new();
+        public string? Persist;
     }
 
     public static int Run(string[] args)
@@ -84,6 +91,8 @@ public static class CliApp
             int? diskNo = null;
             bool fresh = false, show = false, yes = false, updateBoot = false, check = false;
             string? title = null, tools = null;
+            bool removeOther = false;
+            var persistEntries = new List<(int Entry, string Size)>();
             var adds = new List<AddOp>();
             var removes = new List<int>();
             var replaces = new List<(int Entry, AddOp Op)>();
@@ -150,6 +159,11 @@ public static class CliApp
                         if (lastIso == null) throw new ArgumentException("--editions must come after --add or --replace.");
                         lastIso.Editions = Next("a list of editions, e.g. \"Home,Pro\"");
                         break;
+                    case "--persist":
+                        (lastIso ?? throw new ArgumentException("--persist must come after --add or --replace (or use --persist-entry).")).Persist = Next("a size in GB or none");
+                        break;
+                    case "--persist-entry": { int n = NextInt("an entry number"); persistEntries.Add((n, Next("a size in GB or none"))); break; }
+                    case "--remove-other": removeOther = true; break;
                     case "--move": { int n = NextInt("an entry number"); moves.Add((n, NextInt("a position"))); break; }
                     case "--default": defaultPos = NextInt("a menu position"); break;
                     case "--timeout": timeout = Next("seconds or off"); break;
@@ -204,12 +218,22 @@ public static class CliApp
                 var e = Entry(n);
                 plan.Replace(e, LoadIso(op));
                 if (op.Name != null) e.MenuName = op.Name;
+                if (op.Persist != null) e.PersistBytes = ParsePersist(e, op.Persist);
             }
             foreach (int n in removes) plan.Remove(Entry(n));
             foreach (var op in adds)
             {
                 var e = plan.Add(LoadIso(op));
                 if (op.Name != null) e.MenuName = op.Name;
+                if (op.Persist != null) e.PersistBytes = ParsePersist(e, op.Persist);
+            }
+            foreach (var (n, size) in persistEntries) Entry(n).PersistBytes = ParsePersist(Entry(n), size);
+            if (plan.ForeignPartitions.Count > 0)
+            {
+                plan.RemoveForeign = removeOther;
+                if (!removeOther)
+                    Console.WriteLine($"Note: the stick has {plan.ForeignPartitions.Count} partition(s) this app didn't make " +
+                                      $"({Format.Size(plan.ForeignPartitions.Sum(f => f.Size))}; Ubuntu makes one by itself). Add --remove-other to remove them.");
             }
 
             // Menu options, using positions in the menu after the changes
@@ -384,6 +408,8 @@ public static class CliApp
             Console.WriteLine($"  {i + 1}. {e.MenuName}{def}");
             Console.WriteLine($"       {e.IsoFileName}, {Format.Size(e.ContentBytes)}, SHA-256 {Format.Hash(e.HashStatus).ToLowerInvariant()}");
             if (e.Editions.Count > 0) Console.WriteLine($"       Windows editions: {string.Join(", ", e.Editions)}");
+            if (e.PersistPartitionGuid != null) Console.WriteLine($"       Keeps files: {Format.Size(e.PersistBytes)} (menu: \"{e.MenuName}{GrubConfig.KeepFilesSuffix}\")");
+            else if (e.Casper != null) Console.WriteLine("       Ubuntu-type: can keep files (--persist-entry)");
         }
         Console.WriteLine(m.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off (waits for a choice)");
         Console.WriteLine($"Menu title: {m.MenuTitle}");
@@ -395,6 +421,8 @@ public static class CliApp
         Console.WriteLine();
         Console.WriteLine($"Target: {plan.Disk}");
         foreach (var r in plan.Removed) Console.WriteLine($"  Remove: {r.MenuName}");
+        if (plan.RemoveForeign && plan.ForeignPartitions.Count > 0)
+            Console.WriteLine($"  Remove partition(s) Ubuntu made by itself ({Format.Size(plan.ForeignPartitions.Sum(f => f.Size))})");
         Console.WriteLine("Boot menu after this:");
         for (int i = 0; i < plan.Entries.Count; i++)
         {
@@ -402,6 +430,10 @@ public static class CliApp
             string what = e.IsNew ? "new" : e.IsReplace ? $"replaced with {e.NewIso!.FileName}" : "unchanged";
             string def = e.Id == plan.EffectiveDefault ? ", default" : "";
             Console.WriteLine($"  {i + 1}. {GrubConfig.CleanName(e.MenuName)} ({what}{def})");
+            if (e.PersistChanged)
+                Console.WriteLine(e.MakesPersist
+                    ? $"       saved files: {Format.Size(Layout.RoundUp(e.PersistBytes))}, new and empty" + (e.DropsPersist ? " (the files saved now are DELETED)" : "")
+                    : "       saved files turned off (the files saved now are DELETED)");
         }
         Console.WriteLine(plan.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off");
         var cur = plan.ExistingTools;
@@ -413,6 +445,20 @@ public static class CliApp
         var sp = plan.PlanSpace();
         Console.WriteLine($"Free space after: {Format.Size(sp.FreeAfter.Sum(f => f.Length))}");
         Console.WriteLine();
+    }
+
+    /// <summary>--persist value: a size in GB, or none/0.</summary>
+    public static long ParsePersist(PlanEntry e, string value)
+    {
+        string v = value.Trim().ToLowerInvariant();
+        if (v is "none" or "off" or "0") return 0;
+        if (!e.CanPersist) throw new ArgumentException($"\"{e.MenuName}\" can't keep files: only Ubuntu-type ISOs can (for one written by an older version, run --update-boot first).");
+        if (v.EndsWith("gb")) v = v[..^2].Trim();
+        if (!double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double gb) || gb < 0)
+            throw new ArgumentException("--persist needs a size in GB (e.g. 8) or none.");
+        long bytes = (long)(gb * 1024 * Format.MiB) / Format.MiB * Format.MiB;
+        if (e.ExistingPersistBytes > 0 && Math.Abs(bytes - e.ExistingPersistBytes) < 64 * Format.MiB) return e.ExistingPersistBytes;
+        return bytes;
     }
 
     /// <summary>--tools value: a size in GB (decimals allowed), none/0, or max.</summary>

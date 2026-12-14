@@ -97,6 +97,29 @@ is touched. If a new ISO doesn't fit but a smaller tools partition would make ro
 to walk you through this. If something fails after the old partition was removed, the copy on the PC
 is kept and the log says where.
 
+### Ubuntu saved files
+
+**Saved files...** on an Ubuntu-type ISO (Ubuntu, its flavours, Linux Mint) keeps your files,
+settings, installed apps and updates between starts. Pick the space with the slider; the map and
+guide show what's left for ISOs. The boot menu then has two lines for that ISO:
+
+- **... - keeps your files**: Ubuntu as you left it. The menu starts Ubuntu's own signed kernel
+  directly with `persistent`, so Secure Boot still checks it.
+- **... - fresh (to install)**: the ISO's own menu, with `nopersistent`, so it ignores the saved
+  files. Install Ubuntu from this one and the installed system has nothing of yours in it.
+
+The saved files live in their own partition (ext4, label `writable`, Linux partition type, so
+Windows gives it no drive letter). Windows can't make ext4, so the app writes an empty ext4
+filesystem itself and reads it back to check it. Only one Ubuntu entry can keep files, because
+Ubuntu finds them by that fixed label. Changing the size, turning it off, or replacing the ISO
+starts with empty saved files (the old ones are deleted; the app warns first).
+
+Ubuntu, started from a USB partition without `nopersistent`, makes a "writable" partition in the
+stick's free space by itself. Every Ubuntu-type ISO's own menu gets `nopersistent` so this can't
+happen; ISOs written by 0.4.2 or earlier get it the next time the stick is changed or **Update boot
+menu** is clicked. If Ubuntu already made one, the app asks when the stick is opened whether to
+remove it.
+
 ### Logs
 
 Each build or change saves a log in the same folder as `MultiBootUSB.exe`
@@ -115,6 +138,8 @@ MultiBootUSB --disk 2 --show
 MultiBootUSB --disk 2 --add C:\ISOs\Fedora.iso --sha256 <hash> --name "Fedora 41"
 MultiBootUSB --disk 2 --replace 3 C:\ISOs\ubuntu-26.04.iso --remove 2
 MultiBootUSB --disk 2 --tools 16        (tools partition of 16 GB; also none or max)
+MultiBootUSB --disk 2 --add C:\ISOs\ubuntu.iso --persist 16   (Ubuntu that keeps 16 GB of files)
+MultiBootUSB --disk 2 --persist-entry 3 none --remove-other
 ```
 
 ### Updates
@@ -132,6 +157,7 @@ the .exe (and its logs) sits in its folder.
 |---|---|---|
 | 1 | MBUSB_BOOT | Microsoft-signed shim, Canonical-signed GRUB, the menu (`EFI\BOOT\grub.cfg`), the stick's contents (`mbusb\stick.json`), logs |
 | 2+ | from each ISO | That ISO's files, plus a marker file `\.mbusb\<entry id>` |
+| after an Ubuntu ISO (optional) | writable | Ubuntu's saved files (ext4, no drive letter) |
 | last (optional) | TOOLS | Your own files (exFAT, keeps its drive letter) |
 
 All ISO and boot partitions are FAT32 on a GPT disk. Each menu entry finds its partition by its marker file and

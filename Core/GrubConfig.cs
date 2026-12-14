@@ -10,6 +10,16 @@ public static class GrubConfig
     public const string FirmwareId = "mb-firmware";
 
     public static string MenuId(string entryId) => "mb-" + entryId;
+    public static string KeepFilesId(string entryId) => "mb-" + entryId + "-keep";
+
+    public const string KeepFilesSuffix = " - keeps your files";
+    public const string FreshSuffix = " - fresh (to install)";
+
+    /// <summary>True when an entry gets a second "keeps your files" line in the menu.</summary>
+    public static bool HasKeepFiles(StickEntry e) => e.Casper != null && e.PersistPartitionGuid != null;
+
+    /// <summary>Lines in the menu for the ISOs (an Ubuntu entry with saved files has two).</summary>
+    public static int Rows(StickManifest m) => m.Entries.Count + m.Entries.Count(HasKeepFiles);
 
     /// <summary>Path of the marker file that identifies an entry's partition.</summary>
     public static string MarkerPath(string entryId) => "/.mbusb/" + entryId;
@@ -34,7 +44,7 @@ public static class GrubConfig
     /// </summary>
     public static string MakeTheme(StickManifest m)
     {
-        int rows = Math.Max(MinRows, m.Entries.Count);
+        int rows = Math.Max(MinRows, Rows(m));
         // Up to 12 ISOs fit on any screen; beyond that the list takes the middle of the screen
         string height = rows <= 12 ? (rows * (ItemHeight + ItemSpacing) + 4).ToString() : "58%";
         return $@"# Boot menu look, written by MultiBoot USB Builder
@@ -146,16 +156,31 @@ terminal-border: ""0""
 
         foreach (var e in m.Entries)
         {
-            sb.Append($"menuentry \"  {Escape(e.MenuName)}\" --id {MenuId(e.Id)} {{\n");
+            bool keep = HasKeepFiles(e);
+            // The ISO's own menu: a fresh start (with "nopersistent" in it), the one to install from
+            sb.Append($"menuentry \"  {Escape(e.MenuName + (keep ? FreshSuffix : ""))}\" --id {MenuId(e.Id)} {{\n");
             sb.Append("    mb_clear\n");
             sb.Append($"    search --no-floppy --file --set=root {MarkerPath(e.Id)}\n");
             sb.Append("    chainloader /EFI/BOOT/BOOTX64.EFI\n");
             sb.Append("}\n");
+            if (keep)
+            {
+                // Ubuntu's own signed kernel started straight from here, told to use the saved-files
+                // partition (label "writable"). Secure Boot checks the kernel's signature (via shim).
+                var c = e.Casper!;
+                sb.Append($"menuentry \"  {Escape(e.MenuName + KeepFilesSuffix)}\" --id {KeepFilesId(e.Id)} {{\n");
+                sb.Append("    mb_clear\n");
+                sb.Append($"    search --no-floppy --file --set=root {MarkerPath(e.Id)}\n");
+                sb.Append("    set gfxpayload=keep\n");
+                sb.Append($"    linux {c.Kernel} {Casper.PersistentArgs(c.Args)}\n");
+                sb.Append($"    initrd {c.Initrd}\n");
+                sb.Append("}\n");
+            }
         }
 
         sb.Append('\n');
         // GRUB shows at least 3 rows: blank rows (that do nothing) keep the shortcut entries below them
-        for (int i = m.Entries.Count; i < MinRows; i++)
+        for (int i = Rows(m); i < MinRows; i++)
             sb.Append($"menuentry \" \" --id mb-blank{i} {{\n    true\n}}\n");
 
         // F10 / F11 / F12 (shown at the bottom of the screen). Listed after the ISOs, below the

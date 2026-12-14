@@ -20,6 +20,7 @@ public class PartitionMap : Control
         ["iso"] = Color.FromArgb(59, 130, 246),
         ["new"] = Color.FromArgb(34, 197, 94),
         ["tools"] = Color.FromArgb(245, 158, 11),
+        ["persist"] = Color.FromArgb(168, 85, 247),
         ["other"] = Color.FromArgb(148, 163, 184),
         ["free"] = Color.FromArgb(229, 231, 235),
     };
@@ -90,7 +91,7 @@ public class PartitionMap : Control
 
         // Key under the bar
         int kx = 2, ky = 38;
-        foreach (var (kind, label) in new[] { ("boot", "Boot menu"), ("iso", "On stick"), ("new", "Being written"), ("tools", "Tools"), ("free", "Free") })
+        foreach (var (kind, label) in new[] { ("boot", "Boot menu"), ("iso", "On stick"), ("new", "Being written"), ("persist", "Ubuntu saved files"), ("tools", "Tools"), ("free", "Free") })
         {
             using var brush = new SolidBrush(Colors[kind]);
             g.FillRectangle(brush, kx, ky + 4, 12, 12);
@@ -115,6 +116,7 @@ public class PartitionMap : Control
             "boot" => "Boot menu partition",
             "new" => $"{b.Name} (being written)",
             "tools" => "Tools partition (exFAT; shows in Explorer)",
+            "persist" => $"{b.Name} (Ubuntu's saved files, ext4; Windows can't show these)",
             "free" => "Free space",
             "other" => "Partition made by Windows",
             _ => b.Name,

@@ -22,6 +22,28 @@ public class PlanEntry
     public string HashText => Format.Hash(NewIso?.HashStatus ?? Existing!.HashStatus);
     public string SizeText => Format.Size(NewIso?.ContentBytes ?? Existing!.ContentBytes);
     public string FileText => NewIso?.Path ?? Existing!.IsoFileName;
+
+    // ---- Ubuntu saved files ("persistence")
+
+    /// <summary>Wanted size of the saved-files partition; 0 = none.</summary>
+    public long PersistBytes { get; set; }
+
+    /// <summary>How this entry's live system starts, if it's Ubuntu-type (from the new ISO, or recorded on the stick).</summary>
+    public CasperBoot? Casper => NewIso != null ? NewIso.Casper : Existing!.Casper;
+    public bool CanPersist => Casper != null;
+
+    /// <summary>Size of the saved-files partition on the stick now (0 if none).</summary>
+    public long ExistingPersistBytes => Existing?.PersistPartitionGuid != null ? Existing.PersistBytes : 0;
+
+    /// <summary>The current saved-files partition goes: turned off, resized, or the ISO is rewritten (old saved files don't suit a new ISO).</summary>
+    public bool DropsPersist => Existing?.PersistPartitionGuid != null && (NeedsWrite || Layout.RoundUp(PersistBytes) != Existing.PersistBytes);
+
+    /// <summary>A new, empty saved-files partition is made.</summary>
+    public bool MakesPersist => PersistBytes > 0 && (NeedsWrite || Existing?.PersistPartitionGuid == null || Layout.RoundUp(PersistBytes) != Existing.PersistBytes);
+
+    public bool PersistChanged => DropsPersist || MakesPersist;
+
+    public string PersistText => PersistBytes <= 0 ? "" : $"keeps files ({Format.Size(Layout.RoundUp(PersistBytes))})";
 }
 
 /// <summary>Where new partitions will go, worked out before anything is changed.</summary>
@@ -30,6 +52,8 @@ public class SpacePlan
     public long? BootOffset { get; set; }
     public long? ToolsOffset { get; set; }   // set when a tools partition is created or recreated
     public Dictionary<string, long> NewOffsets { get; } = new();   // entry id -> offset
+    public Dictionary<string, long> PersistOffsets { get; } = new();   // entry id -> offset of its new saved-files partition
+    public HashSet<string> Dropping { get; } = new(StringComparer.OrdinalIgnoreCase);   // partitions removed by the plan
     public HashSet<string> InPlace { get; } = new();               // replaced inside their current partition
     public List<string> Errors { get; } = new();
     public List<Layout.Extent> FreeAfter { get; set; } = new();
@@ -70,6 +94,30 @@ public class StickPlan
     public bool ToolsChanged => Layout.RoundUp(ToolsBytes) != (ExistingTools?.Size ?? 0);
 
     public const long MinToolsBytes = 512 * Format.MiB;
+    public const long MinPersistBytes = 1024 * Format.MiB;
+
+    /// <summary>Remove partitions on the stick this app didn't make (Ubuntu makes one by itself; see Casper).</summary>
+    public bool RemoveForeign { get; set; }
+
+    /// <summary>
+    /// Linux partitions on the stick that this app didn't make: Ubuntu, started from the stick by
+    /// versions before 0.4.3, makes one in the free space by itself.
+    /// </summary>
+    public List<PartInfo> ForeignPartitions
+    {
+        get
+        {
+            if (Fresh || Opened == null) return new();
+            var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Opened.BootPartition.Guid };
+            if (Opened.Manifest.ToolsPartitionGuid is string tg) known.Add(tg);
+            foreach (var e in Opened.Manifest.Entries)
+            {
+                known.Add(e.PartitionGuid);
+                if (e.PersistPartitionGuid != null) known.Add(e.PersistPartitionGuid);
+            }
+            return Opened.Partitions.Where(p => p.IsLinuxType && !known.Contains(p.Guid)).ToList();
+        }
+    }
     public string? DefaultEntryId { get; set; }
 
     public static StickPlan NewStick(UsbDisk disk) => new() { Disk = disk, Fresh = true };
@@ -78,7 +126,12 @@ public class StickPlan
     {
         var plan = new StickPlan { Disk = disk, Fresh = false, Opened = stick };
         foreach (var e in stick.Manifest.Entries)
-            plan.Entries.Add(new PlanEntry { Id = e.Id, MenuName = e.MenuName, Existing = e });
+        {
+            // A saved-files partition that has gone missing counts as none (its record is cleared on the next change)
+            bool hasPersist = e.PersistPartitionGuid != null &&
+                              stick.Partitions.Any(p => p.Guid.Equals(e.PersistPartitionGuid, StringComparison.OrdinalIgnoreCase));
+            plan.Entries.Add(new PlanEntry { Id = e.Id, MenuName = e.MenuName, Existing = e, PersistBytes = hasPersist ? e.PersistBytes : 0 });
+        }
         plan.TimeoutSeconds = stick.Manifest.TimeoutSeconds;
         plan.MenuTitle = string.IsNullOrWhiteSpace(stick.Manifest.MenuTitle) ? StickManifest.DefaultMenuTitle : stick.Manifest.MenuTitle;
         plan.ToolsBytes = plan.ExistingTools?.Size ?? 0;
@@ -112,6 +165,7 @@ public class StickPlan
             ?? Path.GetFileNameWithoutExtension(e.Existing?.IsoFileName ?? "");
         if (e.MenuName == oldFileName) e.MenuName = iso.DefaultMenuName;
         e.NewIso = iso;
+        if (iso.Casper == null) e.PersistBytes = 0;   // saved files only work with Ubuntu-type ISOs
     }
 
     /// <summary>Undoes a pending replacement, keeping what's on the stick.</summary>
@@ -120,6 +174,7 @@ public class StickPlan
         if (!e.IsReplace) return;
         if (e.MenuName == e.NewIso!.DefaultMenuName) e.MenuName = e.Existing!.MenuName;
         e.NewIso = null;
+        e.PersistBytes = e.ExistingPersistBytes;
     }
 
     public void Move(PlanEntry e, int delta)
@@ -143,6 +198,8 @@ public class StickPlan
             if (Entries.Any(e => e.MenuName != e.Existing!.MenuName)) return true;
             if (GrubConfig.CleanTitle(MenuTitle) != GrubConfig.CleanTitle(m.MenuTitle)) return true;
             if (ToolsChanged) return true;
+            if (Entries.Any(e => e.PersistChanged)) return true;
+            if (RemoveForeign && ForeignPartitions.Count > 0) return true;
             return TimeoutSeconds != m.TimeoutSeconds || EffectiveDefault != (m.DefaultEntryId ?? m.Entries.FirstOrDefault()?.Id);
         }
     }
@@ -161,8 +218,14 @@ public class StickPlan
         var sp = new SpacePlan();
         // The real layout when given (e.g. straight after erasing); otherwise what the plan knows
         var parts = currentPartitions ?? (Fresh ? new List<PartInfo>() : Opened!.Partitions);
-        var dropping = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var r in Removed) dropping.Add(r.PartitionGuid);
+        var dropping = sp.Dropping;
+        foreach (var r in Removed)
+        {
+            dropping.Add(r.PartitionGuid);
+            if (r.PersistPartitionGuid != null) dropping.Add(r.PersistPartitionGuid);
+        }
+        foreach (var e in Entries.Where(e => e.DropsPersist)) dropping.Add(e.Existing!.PersistPartitionGuid!);
+        if (RemoveForeign) foreach (var f in ForeignPartitions) dropping.Add(f.Guid);
 
         var requests = new List<PlanEntry>();
         foreach (var e in Entries.Where(e => e.NeedsWrite))
@@ -202,17 +265,46 @@ public class StickPlan
                               $"(there's {Format.Size(Layout.TailFree(free, Disk.SizeBytes))}). Make it smaller.");
         }
 
-        foreach (var e in requests)
+        // Same order as the build: saved-files partitions of ISOs that stay, then each ISO written followed by its own
+        void TakePersist(PlanEntry e)
         {
-            long? off = Layout.Take(free, e.NeededBytes);
+            long size = Layout.RoundUp(e.PersistBytes);
+            long? off = Layout.Take(free, size);
             if (off == null)
-                sp.Errors.Add($"Not enough free space for \"{e.MenuName}\": it needs {Format.Size(e.NeededBytes)}, " +
+                sp.Errors.Add($"Not enough free space for the saved files of \"{e.MenuName}\": they need {Format.Size(size)}, " +
                               $"the largest free space is {Format.Size(Layout.Largest(free))}.");
-            else
-                sp.NewOffsets[e.Id] = off.Value;
+            else sp.PersistOffsets[e.Id] = off.Value;
+        }
+        foreach (var e in Entries.Where(e => !e.NeedsWrite && e.MakesPersist)) TakePersist(e);
+
+        foreach (var e in Entries.Where(e => e.NeedsWrite))
+        {
+            if (requests.Contains(e))
+            {
+                long? off = Layout.Take(free, e.NeededBytes);
+                if (off == null)
+                    sp.Errors.Add($"Not enough free space for \"{e.MenuName}\": it needs {Format.Size(e.NeededBytes)}, " +
+                                  $"the largest free space is {Format.Size(Layout.Largest(free))}.");
+                else
+                    sp.NewOffsets[e.Id] = off.Value;
+            }
+            if (e.MakesPersist) TakePersist(e);
         }
         sp.FreeAfter = free;
         return sp;
+    }
+
+    /// <summary>The biggest saved-files partition this entry could have (the largest free space, counting its current one as free).</summary>
+    public long MaxPersistBytes(PlanEntry e)
+    {
+        long keep = e.PersistBytes;
+        e.PersistBytes = 0;
+        try
+        {
+            // With it off, its current partition (if any) counts as free space too
+            return Layout.Largest(PlanSpace().FreeAfter) / Format.MiB * Format.MiB;
+        }
+        finally { e.PersistBytes = keep; }
     }
 
     /// <summary>
@@ -240,28 +332,34 @@ public class StickPlan
         var sp = PlanSpace();
         var blocks = new List<MapBlock>();
         var parts = Fresh ? new List<PartInfo>() : Opened!.Partitions;
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, (string Name, string Kind)>(StringComparer.OrdinalIgnoreCase);
         if (!Fresh)
         {
-            names[Opened!.BootPartition.Guid] = "Boot menu";
-            foreach (var e in Entries.Where(e => e.Existing != null)) names[e.Existing!.PartitionGuid] = GrubConfig.CleanName(e.MenuName);
+            names[Opened!.BootPartition.Guid] = ("Boot menu", "boot");
+            if (ExistingTools != null) names[ExistingTools.Guid] = ("Tools", "tools");
+            foreach (var e in Entries.Where(e => e.Existing != null))
+            {
+                names[e.Existing!.PartitionGuid] = (GrubConfig.CleanName(e.MenuName), "iso");
+                if (e.Existing.PersistPartitionGuid != null)
+                    names[e.Existing.PersistPartitionGuid] = ($"{GrubConfig.CleanName(e.MenuName)}: saved files", "persist");
+            }
+            foreach (var f in ForeignPartitions) names[f.Guid] = ("Made by Ubuntu", "other");
         }
-        var dropping = new HashSet<string>(Removed.Select(r => r.PartitionGuid), StringComparer.OrdinalIgnoreCase);
-        foreach (var e in Entries.Where(e => e.IsReplace && !sp.InPlace.Contains(e.Id))) dropping.Add(e.Existing!.PartitionGuid);
-        if (!Fresh && ExistingTools != null && ToolsChanged) dropping.Add(ExistingTools.Guid);
 
-        foreach (var p in parts.Where(p => !dropping.Contains(p.Guid)))
+        foreach (var p in parts.Where(p => !sp.Dropping.Contains(p.Guid)))
         {
-            bool isTools = ExistingTools != null && p.Guid.Equals(ExistingTools.Guid, StringComparison.OrdinalIgnoreCase);
-            bool isBoot = !Fresh && p.Guid.Equals(Opened!.BootPartition.Guid, StringComparison.OrdinalIgnoreCase);
             var inPlace = Entries.FirstOrDefault(e => e.IsReplace && sp.InPlace.Contains(e.Id) && e.Existing!.PartitionGuid.Equals(p.Guid, StringComparison.OrdinalIgnoreCase));
-            string kind = isBoot ? "boot" : isTools ? "tools" : inPlace != null ? "new" : names.ContainsKey(p.Guid) ? "iso" : "other";
-            string name = isTools ? "Tools" : inPlace != null ? GrubConfig.CleanName(inPlace.MenuName) : names.TryGetValue(p.Guid, out var n) ? n : "Windows partition";
+            var (name, kind) = inPlace != null ? (GrubConfig.CleanName(inPlace.MenuName), "new")
+                : names.TryGetValue(p.Guid, out var n) ? n : ("Windows partition", "other");
             blocks.Add(new MapBlock(p.Offset, p.Size, name, kind));
         }
         if (sp.BootOffset is long b) blocks.Add(new MapBlock(b, BootPartitionMiB * Format.MiB, "Boot menu", "boot"));
-        foreach (var e in Entries.Where(e => sp.NewOffsets.ContainsKey(e.Id)))
-            blocks.Add(new MapBlock(sp.NewOffsets[e.Id], e.NeededBytes, GrubConfig.CleanName(e.MenuName), "new"));
+        foreach (var e in Entries)
+        {
+            if (sp.NewOffsets.TryGetValue(e.Id, out long o)) blocks.Add(new MapBlock(o, e.NeededBytes, GrubConfig.CleanName(e.MenuName), "new"));
+            if (sp.PersistOffsets.TryGetValue(e.Id, out long po))
+                blocks.Add(new MapBlock(po, Layout.RoundUp(e.PersistBytes), $"{GrubConfig.CleanName(e.MenuName)}: saved files", "persist"));
+        }
         if (sp.ToolsOffset is long t) blocks.Add(new MapBlock(t, Layout.RoundUp(ToolsBytes), "Tools", "tools"));
         foreach (var f in sp.FreeAfter) blocks.Add(new MapBlock(f.Start, f.Length, "Free", "free"));
         return blocks.OrderBy(x => x.Offset).ToList();
@@ -307,6 +405,21 @@ public class StickPlan
                 if (!Opened!.Partitions.Any(p => p.Guid.Equals(e.Existing!.PartitionGuid, StringComparison.OrdinalIgnoreCase)))
                     problems.Add($"The partition for \"{e.MenuName}\" is missing from the stick. Remove that entry or replace its ISO.");
         }
+
+        var keeping = Entries.Where(e => e.PersistBytes > 0).ToList();
+        foreach (var e in keeping)
+        {
+            if (!e.CanPersist)
+                problems.Add($"\"{e.MenuName}\" can't keep files: that only works with Ubuntu-type ISOs whose start-up could be read.");
+            if (e.PersistBytes < MinPersistBytes)
+                problems.Add($"The saved files of \"{e.MenuName}\" need at least {Format.Size(MinPersistBytes)}.");
+        }
+        if (keeping.Count > 1)
+            problems.Add("Only one Ubuntu entry can keep files: Ubuntu finds its saved files by a fixed name, so two would share them. " +
+                         $"Turn it off for all but one ({string.Join(", ", keeping.Select(e => e.MenuName))}).");
+        if (keeping.Any(e => e.MakesPersist) && ForeignPartitions.Count > 0 && !RemoveForeign)
+            problems.Add("The stick has a partition Ubuntu made by itself. Remove it first (you're asked when the stick is opened, " +
+                         "or use --remove-other), otherwise Ubuntu could use it instead of the saved-files partition.");
 
         if (ToolsBytes > 0 && ToolsBytes < MinToolsBytes) problems.Add($"The tools partition must be at least {Format.Size(MinToolsBytes)}.");
         if (!Fresh && ExistingTools != null && ToolsChanged && ToolsBytes > 0 && ToolsBytes < ToolsUsedBytes + 256 * Format.MiB)

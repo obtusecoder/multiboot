@@ -132,16 +132,17 @@ public class ToolsDialog : Form
     List<StickPlan.MapBlock> NowBlocks()
     {
         var o = plan.Opened!;
-        var names = o.Manifest.Entries.ToDictionary(e => e.PartitionGuid, e => GrubConfig.CleanName(e.MenuName), StringComparer.OrdinalIgnoreCase);
-        var blocks = new List<StickPlan.MapBlock>();
-        foreach (var p in o.Partitions)
+        var names = new Dictionary<string, (string Name, string Kind)>(StringComparer.OrdinalIgnoreCase) { [o.BootPartition.Guid] = ("Boot menu", "boot") };
+        if (plan.ExistingTools != null) names[plan.ExistingTools.Guid] = ("Tools", "tools");
+        foreach (var e in o.Manifest.Entries)
         {
-            bool boot = p.Guid.Equals(o.BootPartition.Guid, StringComparison.OrdinalIgnoreCase);
-            bool tools = plan.ExistingTools != null && p.Guid.Equals(plan.ExistingTools.Guid, StringComparison.OrdinalIgnoreCase);
-            blocks.Add(new StickPlan.MapBlock(p.Offset, p.Size,
-                boot ? "Boot menu" : tools ? "Tools" : names.TryGetValue(p.Guid, out var n) ? n : "Windows partition",
-                boot ? "boot" : tools ? "tools" : names.ContainsKey(p.Guid) ? "iso" : "other"));
+            names[e.PartitionGuid] = (GrubConfig.CleanName(e.MenuName), "iso");
+            if (e.PersistPartitionGuid != null) names[e.PersistPartitionGuid] = ($"{GrubConfig.CleanName(e.MenuName)}: saved files", "persist");
         }
+        foreach (var f in plan.ForeignPartitions) names[f.Guid] = ("Made by Ubuntu", "other");
+        var blocks = o.Partitions.Select(p => names.TryGetValue(p.Guid, out var n)
+            ? new StickPlan.MapBlock(p.Offset, p.Size, n.Name, n.Kind)
+            : new StickPlan.MapBlock(p.Offset, p.Size, "Windows partition", "other")).ToList();
         foreach (var f in Core.Layout.FreeExtents(plan.Disk.SizeBytes, o.Partitions.Select(p => (p.Offset, p.Size))))
             blocks.Add(new StickPlan.MapBlock(f.Start, f.Length, "Free", "free"));
         return blocks.OrderBy(b => b.Offset).ToList();

@@ -95,6 +95,11 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
                         "and can't be split.");
             }
 
+            // Ubuntu-type live system: how it starts, so a "keeps your files" entry can be offered
+            string grubCfg = Path.Combine(root, Casper.GrubCfg.Replace('/', Path.DirectorySeparatorChar));
+            if (!iso.IsWindows && File.Exists(grubCfg))
+                iso.Casper = Casper.Parse(File.ReadAllText(grubCfg));
+
             // An install.esd that has to be converted: list its editions so some can be left out
             if (iso.NeedsEsdConvert)
             {

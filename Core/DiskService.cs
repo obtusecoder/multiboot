@@ -28,7 +28,7 @@ $p = @(Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue | ForEach-
     $label = ''
     if ($_.Type -eq 'Basic') {{ $v = $_ | Get-Volume -ErrorAction SilentlyContinue; if ($v) {{ $label = [string]$v.FileSystemLabel }} }}
     [pscustomobject]@{{ Number = $_.PartitionNumber; Offset = [long]$_.Offset; Size = [long]$_.Size;
-                        Guid = [string]$_.Guid; Letter = $letter; Label = $label }}
+                        Guid = [string]$_.Guid; Letter = $letter; Label = $label; GptType = [string]$_.GptType }}
 }})
 ConvertTo-Json -InputObject $p -Compress");
         return JsonSerializer.Deserialize<List<PartInfo>>(json, Json) ?? new();
@@ -141,6 +141,31 @@ ConvertTo-Json -Compress -InputObject ([pscustomobject]@{{ Number = $p.Partition
     Size = [long]$p.Size; Guid = [string]$p.Guid; Letter = [string]$p.DriveLetter; Label = {PowerShellRunner.Quote(label)} }})");
         return JsonSerializer.Deserialize<PartInfo>(json, Json)
                ?? throw new InvalidOperationException("Could not read the new partition's details.");
+    }
+
+    /// <summary>
+    /// Creates an empty partition of the Linux filesystem type (for Ubuntu's saved files). Windows
+    /// gives it no drive letter and doesn't offer to format it; the filesystem is written by ExtFs.
+    /// </summary>
+    public static PartInfo CreateLinuxPartition(int disk, long offset, long size)
+    {
+        string json = PowerShellRunner.Run($@"
+$p = New-Partition -DiskNumber {disk} -Offset {offset} -Size {size} -GptType {PowerShellRunner.Quote(Casper.LinuxGptType)}
+ConvertTo-Json -Compress -InputObject ([pscustomobject]@{{ Number = $p.PartitionNumber; Offset = [long]$p.Offset;
+    Size = [long]$p.Size; Guid = [string]$p.Guid; Letter = ''; Label = ''; GptType = [string]$p.GptType }})");
+        var part = JsonSerializer.Deserialize<PartInfo>(json, Json)
+                   ?? throw new InvalidOperationException("Could not read the new partition's details.");
+        if (part.Offset != offset) throw new InvalidOperationException($"Windows put the partition at {part.Offset}, not {offset}.");
+        return part;
+    }
+
+    /// <summary>The volume path Windows uses for a partition (\\?\Volume{...}\), if it made one.</summary>
+    public static string? VolumePath(int disk, string guid)
+    {
+        string r = PowerShellRunner.Run($@"
+$p = Get-Partition -DiskNumber {disk} | Where-Object {{ $_.Guid -eq {PowerShellRunner.Quote(guid)} }}
+if ($p) {{ @($p.AccessPaths) | Where-Object {{ $_ -like '\\?\Volume*' }} | Select-Object -First 1 }}");
+        return r.Trim().Length > 0 ? r.Trim() : null;
     }
 
     /// <summary>Wipes one partition by formatting it again (it keeps its place and size).</summary>

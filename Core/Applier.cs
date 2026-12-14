@@ -65,9 +65,9 @@ public class Applier
     public void UpdateBootMenu(UsbDisk disk, StickStore.OpenStick stick)
     {
         string? bootRoot = null;
-        bool ok = false;
+        bool ok = false, autoPlayPaused = false;
         Say($"MultiBoot USB Builder {ToolVersion}");
-        Say($"Updating the boot menu on {disk} (the ISOs are not touched)");
+        Say($"Updating the boot menu on {disk} (the ISOs are not touched; Ubuntu ISOs from before 0.4.3 get \"nopersistent\" in their own menu)");
         lock (logText) logText.Append($"---- Details\r\nWindows: {Environment.OSVersion.VersionString}\r\nUSB drive: disk {disk.Number}, {disk.Name}\r\n" +
                                       $"Stick written by version {stick.Manifest.ToolVersion}, {stick.Manifest.Entries.Count} ISO(s)\r\n---- Steps\r\n");
         ToolTrace.Line = line => { lock (logText) logText.Append(line + "\r\n"); };
@@ -75,6 +75,8 @@ public class Applier
         {
             Step("Checking the USB drive is still the one chosen", show: false);
             CheckSameDisk(disk);
+            // Partitions get a drive letter for a moment below; no AutoPlay windows for them
+            autoPlayPaused = DiskService.PauseAutoPlay();
             Step("Opening the stick's boot partition", show: false);
             SetActivity("Updating the boot menu", false);
             bootRoot = DiskService.EnsureLetter(disk.Number, stick.BootPartition.Guid).Letter + @":\";
@@ -86,6 +88,7 @@ public class Applier
             var manifest = Clone(stick.Manifest);
             var plan = StickPlan.FromStick(disk, stick);
             var done = plan.Entries.ToDictionary(e => e.Id, e => e.Existing!);
+            UpgradeUbuntuEntries(disk.Number, bootRoot, done.Values);
             SaveMenu(bootRoot, manifest, plan, done);
 
             Progress?.Invoke(100);
@@ -105,6 +108,7 @@ public class Applier
             ToolTrace.Line = null;
             SaveLog(bootRoot, ok, false);
             HideFromExplorer(disk.Number);
+            if (autoPlayPaused) DiskService.ResumeAutoPlay();
         }
     }
 
@@ -119,7 +123,7 @@ public class Applier
     {
         var results = new List<CheckLine>();
         string? bootRoot = null;
-        bool ok = false, cancelled = false;
+        bool ok = false, cancelled = false, autoPlayPaused = false;
         Say($"MultiBoot USB Builder {ToolVersion}");
         Say($"Checking the stick on {disk} (reading everything back)");
         lock (logText) logText.Append($"---- Details\r\nWindows: {Environment.OSVersion.VersionString}\r\nUSB drive: disk {disk.Number}, {disk.Name}\r\n" +
@@ -129,6 +133,8 @@ public class Applier
         {
             Step("Checking the USB drive is still the one chosen", show: false);
             CheckSameDisk(disk);
+            // Every partition gets a drive letter while it's read; no AutoPlay windows for them
+            autoPlayPaused = DiskService.PauseAutoPlay();
             Step("Opening the stick's boot partition", show: false);
             bootRoot = DiskService.EnsureLetter(disk.Number, stick.BootPartition.Guid).Letter + @":\";
 
@@ -159,6 +165,11 @@ public class Applier
                 }
                 lists.Add((e, root, files));
             }
+
+            foreach (var e in stick.Manifest.Entries.Where(x => x.PersistPartitionGuid != null))
+                results.Add(stick.Partitions.Any(p => p.Guid.Equals(e.PersistPartitionGuid, StringComparison.OrdinalIgnoreCase))
+                    ? new CheckLine(e.MenuName + ": saved files", "Partition present (its contents change each time Ubuntu runs, so they aren't compared)", true)
+                    : new CheckLine(e.MenuName + ": saved files", "The saved-files partition is missing. Turn saved files off and on again for this entry.", false));
 
             long total = Math.Max(1, lists.Sum(l => l.Files.Sum(f => f.Length)));
             long doneBytes = 0;
@@ -211,7 +222,8 @@ public class Applier
         {
             ToolTrace.Line = null;
             SaveLog(null, ok, cancelled, "CHECK");
-            try { DiskService.RemoveDriveLetters(disk.Number); } catch { /* best effort */ }
+            try { DiskService.RemoveDriveLetters(disk.Number, stick.Manifest.ToolsPartitionGuid); } catch { /* best effort */ }
+            if (autoPlayPaused) DiskService.ResumeAutoPlay();
         }
     }
 
@@ -294,13 +306,31 @@ public class Applier
                 Step("Opening the stick's boot partition", show: false);
                 SetActivity("Opening the stick", false);
                 bootRoot = DiskService.EnsureLetter(disk, plan.Opened!.BootPartition.Guid).Letter + @":\";
+                var foreign = plan.RemoveForeign ? plan.ForeignPartitions : new List<PartInfo>();
                 foreach (var r in plan.Removed)
                 {
                     Step($"Removing \"{r.MenuName}\" ({r.IsoFileName})");
                     SetActivity($"Removing {r.MenuName}", false);
                     DiskService.RemovePartition(disk, r.PartitionGuid);
+                    if (r.PersistPartitionGuid != null) DiskService.RemovePartition(disk, r.PersistPartitionGuid);
                     try { File.Delete(StickStore.HashFile(bootRoot, r.Id)); } catch { /* not there */ }
                 }
+                foreach (var f in foreign)
+                {
+                    Step($"Removing a partition Ubuntu made by itself ({Format.Size(f.Size)})");
+                    SetActivity("Removing the partition Ubuntu made", false);
+                    DiskService.RemovePartition(disk, f.Guid);
+                }
+                foreach (var e in plan.Entries.Where(x => x.DropsPersist))
+                {
+                    Step($"Removing the saved files of \"{e.MenuName}\"");
+                    SetActivity($"Removing the saved files of {e.MenuName}", false);
+                    DiskService.RemovePartition(disk, e.Existing!.PersistPartitionGuid!);
+                    e.Existing.PersistPartitionGuid = null;
+                    e.Existing.PersistBytes = 0;
+                }
+                // Ubuntu ISOs written by older versions: stop them making partitions by themselves
+                UpgradeUbuntuEntries(disk, bootRoot, done.Values);
 
                 if (plan.ToolsChanged)
                     ChangeToolsPartition(disk, plan, manifest, bootRoot, ct);
@@ -309,6 +339,14 @@ public class Applier
             // The menu now shows only what's complete, so the stick boots if a later step fails
             Step("Writing the boot menu", show: false);
             SaveMenu(bootRoot, manifest, plan, done);
+
+            // Saved-files partitions for Ubuntu ISOs that stay as they are
+            foreach (var e in plan.Entries.Where(x => !x.NeedsWrite && x.MakesPersist))
+            {
+                ct.ThrowIfCancellationRequested();
+                CreatePersist(plan, e, done[e.Id], ct);
+                SaveMenu(bootRoot, manifest, plan, done);
+            }
 
             // ---- 2. Write each new or replacement ISO
             var writes = plan.Entries.Where(e => e.NeedsWrite).ToList();
@@ -332,6 +370,11 @@ public class Applier
                 done[e.Id] = WriteOne(plan, e, iso, label, what, bootRoot, ct)!;
                 Step($"Adding {iso.FileName} to the boot menu", show: false);
                 SaveMenu(bootRoot, manifest, plan, done);
+                if (e.PersistBytes > 0)
+                {
+                    CreatePersist(plan, e, done[e.Id], ct);
+                    SaveMenu(bootRoot, manifest, plan, done);
+                }
             }
 
             // ---- 3. Final menu and boot files
@@ -579,15 +622,18 @@ public class Applier
             copier.FileStarted += f => SetDetail(Path.GetRelativePath(target, f));
             int patched = 0;
             bool labelChanged = !string.IsNullOrEmpty(iso.VolumeLabel) && iso.VolumeLabel != label;
-            if (labelChanged)
+            copier.Patch = (file, data) =>
             {
-                copier.Patch = (file, data) =>
+                var r = labelChanged ? FileCopier.ReplaceLabel(file, data, iso.VolumeLabel, label) : null;
+                if (r != null) { patched++; Say($"    Updated the volume label in {Path.GetFileName(file)}"); }
+                // Ubuntu-type ISOs: its own menu must never make a partition on the stick by itself
+                if (!iso.IsWindows && Casper.IsMenuFile(Path.GetRelativePath(src, file)) && Casper.AddNoPersistent(r ?? data) is byte[] c)
                 {
-                    var r = FileCopier.ReplaceLabel(file, data, iso.VolumeLabel, label);
-                    if (r != null) { patched++; Say($"    Updated the volume label in {Path.GetFileName(file)}"); }
-                    return r;
-                };
-            }
+                    r = c;
+                    Say($"    Added \"nopersistent\" to {Path.GetRelativePath(src, file)} (stops Ubuntu making partitions on the stick by itself)");
+                }
+                return r;
+            };
             foreach (var file in new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories))
             {
                 // A Windows install image over 4 GB was prepared above instead
@@ -648,6 +694,8 @@ public class Applier
                 PartitionBytes = part.Size,
                 ContentBytes = onStick,
                 WrittenUtc = DateTime.UtcNow,
+                Casper = iso.Casper,
+                CasperChecked = true,
             };
         }
         finally
@@ -728,6 +776,104 @@ public class Applier
     };
 
     /// <summary>Creates the exFAT tools partition at the end of the stick.</summary>
+    /// <summary>
+    /// Makes the saved-files partition for an Ubuntu entry: a Linux-type partition in the first free
+    /// space big enough, with an empty ext4 filesystem labelled "writable" written and read back.
+    /// </summary>
+    void CreatePersist(StickPlan plan, PlanEntry e, StickEntry target, CancellationToken ct)
+    {
+        int disk = plan.Disk.Number;
+        long size = Layout.RoundUp(e.PersistBytes);
+        string name = GrubConfig.CleanName(e.MenuName);
+        Step($"Making the saved-files partition for \"{name}\" ({Format.Size(size)}, ext4)");
+        SetActivity($"Making the saved-files partition ({name})", false, "Creating the partition");
+        var free = Layout.FreeExtents(plan.Disk.SizeBytes, DiskService.GetPartitions(disk).Select(p => (p.Offset, p.Size)));
+        long off = Layout.Take(free, size)
+            ?? throw new InvalidOperationException($"Not enough free space for the saved files of {name}: they need {Format.Size(size)}, " +
+                                                   $"the largest free space is {Format.Size(Layout.Largest(free))}.");
+        var part = DiskService.CreateLinuxPartition(disk, off, size);
+        try
+        {
+            var regions = ExtFs.Build(part.Size, Casper.PersistLabel, Guid.NewGuid(), Guid.NewGuid(), (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            long bytes = regions.Sum(r => r.Length);
+            Say($"    Writing an empty ext4 filesystem (label \"{Casper.PersistLabel}\", {Format.Size(bytes)} of it to write and check)...");
+            int lastPct = -1;
+            RawDisk.WritePartition(disk, part, regions, (done, total) =>
+            {
+                int pct = (int)(100 * done / Math.Max(1, total));
+                if (pct == lastPct) return;
+                lastPct = pct;
+                SetDetail(done * 2 <= total ? $"Writing the filesystem: {pct * 2}%" : $"Checking it: {(pct - 50) * 2}%");
+            }, Say, ct);
+            Say("    Saved-files partition ready and checked.");
+        }
+        catch
+        {
+            try { DiskService.RemovePartition(disk, part.Guid); Say("    Removed the unfinished saved-files partition."); }
+            catch (Exception ex) { Say("    (Couldn't remove the unfinished saved-files partition: " + ex.Message + ")"); }
+            throw;
+        }
+        target.PersistPartitionGuid = part.Guid;
+        target.PersistBytes = part.Size;
+    }
+
+    /// <summary>
+    /// Entries written before 0.4.3: reads whether each non-Windows ISO is Ubuntu-type (so it can keep
+    /// files), and adds "nopersistent" to its own menu so it never makes a partition on the stick by
+    /// itself. Check stick's record of the changed files is updated to match.
+    /// </summary>
+    void UpgradeUbuntuEntries(int disk, string bootRoot, IEnumerable<StickEntry> entries)
+    {
+        foreach (var e in entries.Where(x => x.CasperChecked != true && !x.IsWindows).ToList())
+        {
+            Step($"Checking whether \"{e.MenuName}\" is an Ubuntu-type ISO", show: false);
+            try
+            {
+                string root = DiskService.EnsureLetter(disk, e.PartitionGuid).Letter + @":\";
+                string cfg = Path.Combine(root, Casper.GrubCfg.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(cfg))
+                {
+                    e.Casper ??= Casper.Parse(File.ReadAllText(cfg));
+                    var changed = new List<WrittenFile>();
+                    foreach (var rel in new[] { Casper.GrubCfg, "boot/grub/loopback.cfg" })
+                    {
+                        string f = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
+                        if (!File.Exists(f) || Casper.AddNoPersistent(File.ReadAllBytes(f)) is not byte[] patched) continue;
+                        File.SetAttributes(f, FileAttributes.Normal);
+                        File.WriteAllBytes(f, patched);
+                        changed.Add(new WrittenFile(f, patched.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(patched)).ToLowerInvariant()));
+                    }
+                    if (changed.Count > 0)
+                    {
+                        DiskService.Flush(new[] { root[..1] });
+                        if (FileCopier.Verify(changed, null, null).Count > 0)
+                            throw new IOException("the changed menu file didn't read back correctly");
+                        var list = StickStore.LoadHashes(bootRoot, e.Id, root);
+                        if (list != null)
+                        {
+                            foreach (var c in changed)
+                            {
+                                int i = list.FindIndex(w => w.Path.Equals(c.Path, StringComparison.OrdinalIgnoreCase));
+                                if (i >= 0) list[i] = c;
+                            }
+                            StickStore.SaveHashes(bootRoot, e.Id, root, list);
+                        }
+                        Say($"\"{e.MenuName}\": added \"nopersistent\" to its own menu, so it no longer makes a partition on the stick by itself.");
+                    }
+                }
+                e.CasperChecked = true;
+            }
+            catch (Exception ex)
+            {
+                Say($"(Couldn't check \"{e.MenuName}\" for Ubuntu settings: {ex.Message}. It's tried again next time.)");
+            }
+            finally
+            {
+                try { DiskService.RemoveDriveLetter(disk, e.PartitionGuid); } catch { /* removed for all partitions at the end anyway */ }
+            }
+        }
+    }
+
     PartInfo CreateToolsPartition(int disk, StickPlan plan)
     {
         long size = Layout.RoundUp(plan.ToolsBytes);
@@ -1043,10 +1189,17 @@ if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageInd
         sb.Append($"Mode: {(plan.Fresh ? "new stick (erase everything)" : "change existing stick")}\r\n");
         if (!plan.Fresh)
             foreach (var r in plan.Removed) sb.Append($"Remove: {r.MenuName} ({r.IsoFileName}, partition {r.PartitionGuid})\r\n");
+        if (plan.RemoveForeign)
+            foreach (var f in plan.ForeignPartitions) sb.Append($"Remove partition not made by this app: {f.Guid} ({f.Size:N0} bytes, type {f.GptType})\r\n");
         for (int i = 0; i < plan.Entries.Count; i++)
         {
             var e = plan.Entries[i];
             sb.Append($"Menu {i + 1}: \"{e.MenuName}\" - {(e.IsNew ? "new" : e.IsReplace ? "replace" : "unchanged")}\r\n");
+            if (e.PersistChanged || e.PersistBytes > 0)
+                sb.Append($"    Saved files: {(e.PersistBytes > 0 ? Format.Size(Layout.RoundUp(e.PersistBytes)) : "none")}" +
+                          (e.DropsPersist ? " (current saved-files partition removed)" : "") + (e.MakesPersist ? " (new, empty)" : "") + "\r\n");
+            if ((e.NewIso?.Casper ?? e.Existing?.Casper) is CasperBoot cb)
+                sb.Append($"    Ubuntu start-up: linux {cb.Kernel} {cb.Args} / initrd {cb.Initrd}\r\n");
             if (e.NewIso is { } iso)
                 sb.Append($"    ISO: {iso.Path}\r\n" +
                           $"    {iso.TypeText}, files {iso.ContentBytes:N0} bytes, label \"{iso.VolumeLabel}\"" +

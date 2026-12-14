@@ -30,6 +30,7 @@ public class MainForm : Form
     readonly Button hashButton = new() { Text = "Set SHA-256...", AutoSize = true };
     readonly Button editionsButton = new() { Text = "Editions...", AutoSize = true };
     readonly Button setupButton = new() { Text = "Windows setup...", AutoSize = true };
+    readonly Button persistButton = new() { Text = "Saved files...", AutoSize = true };
     WindowsSetupOptions? lastSetup;   // reused for the next Windows ISO added in this session
     readonly Button cancelButton = new() { Text = "Cancel build", AutoSize = true, Visible = false };
     CancellationTokenSource? cancelSource;
@@ -137,7 +138,8 @@ public class MainForm : Form
         Row(list, SizeType.Percent, 55);
 
         var editRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton, editionsButton, setupButton });
+        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton, editionsButton, setupButton, persistButton });
+        tips.SetToolTip(persistButton, "Ubuntu-type ISOs: keep your files, settings and apps between starts,\nwith a separate fresh entry for installing.");
         Row(editRow);
 
         var menuRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
@@ -198,6 +200,7 @@ public class MainForm : Form
         hashButton.Click += (_, _) => SetHash();
         editionsButton.Click += (_, _) => ChooseEditions();
         setupButton.Click += (_, _) => ChooseSetup();
+        persistButton.Click += (_, _) => ChoosePersist();
         cancelButton.Click += (_, _) => CancelBuild();
         list.SelectedIndexChanged += (_, _) => UpdateButtons();
         list.BeforeLabelEdit += (_, e) => e.CancelEdit = busy;
@@ -337,6 +340,19 @@ public class MainForm : Form
             Log(stick != null
                 ? $"{disk}: MultiBoot stick with {stick.Manifest.Entries.Count} ISO(s)."
                 : $"{disk}: not a MultiBoot stick yet.");
+            var foreign = plan.ForeignPartitions;
+            if (foreign.Count > 0)
+            {
+                long bytes = foreign.Sum(f => f.Size);
+                Log($"    {foreign.Count} partition(s) on the stick weren't made by this app ({Format.Size(bytes)}): Ubuntu makes one by itself.");
+                plan.RemoveForeign = MessageBox.Show(this,
+                    $"This stick has {(foreign.Count == 1 ? "a partition" : $"{foreign.Count} partitions")} this app didn't make ({Format.Size(bytes)}).\n\n" +
+                    "Ubuntu makes one by itself in the stick's free space when it's started from a stick written by version 0.4.2 or earlier. " +
+                    "It takes the space meant for more ISOs, and may hold Ubuntu's logs from those starts.\n\n" +
+                    "Remove it when you next click Apply changes? Nothing is removed until then. " +
+                    "(Ubuntu ISOs on the stick are also told not to do this again.)",
+                    "Partition made by Ubuntu", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+            }
         }
         catch (Exception ex)
         {
@@ -394,6 +410,26 @@ public class MainForm : Form
                 ? plan.ToolsBytes == 0 ? "Tools partition: none." : $"Tools partition: {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))} (made when you build or apply)."
                 : "Tools partition: unchanged.");
         RefreshAll(Selected);
+    }
+
+    void ChoosePersist()
+    {
+        if (plan == null || busy || Selected is not PlanEntry e) return;
+        if (!e.CanPersist)
+        {
+            MessageBox.Show(this, e.NewIso == null && e.Existing is { CasperChecked: not true }
+                    ? "This ISO was written by an older version, so its Ubuntu start-up settings haven't been read yet.\n\n" +
+                      "Click Update boot menu (or apply any change) first; then saved files can be turned on if it's an Ubuntu-type ISO."
+                    : "Saved files only work with Ubuntu-type ISOs (Ubuntu, its flavours, Linux Mint) whose start-up could be read.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dlg = new PersistDialog(plan, e);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            Log(e.PersistBytes > 0
+                ? $"{e.MenuName}: keeps files ({Format.Size(Core.Layout.RoundUp(e.PersistBytes))})" + (e.MakesPersist ? " - made when you build or apply." : ".")
+                : $"{e.MenuName}: saved files off.");
+        RefreshAll(e);
     }
 
     // The ISOs don't fit but a smaller tools partition would make room: walk the user through it
@@ -582,7 +618,7 @@ public class MainForm : Form
                     {
                         e.MenuName,
                         string.Join(" · ", new[] { e.StatusText, e.NewIso?.EditionsText ?? "",
-                            e.NewIso is { IsWindows: true } wi ? wi.Setup.Summary : e.Existing?.SetupSummary ?? "" }.Where(x => x.Length > 0)),
+                            e.NewIso is { IsWindows: true } wi ? wi.Setup.Summary : e.Existing?.SetupSummary ?? "", e.PersistText }.Where(x => x.Length > 0)),
                         e.HashText, e.SizeText,
                         e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {e.NewIso!.Path}" : e.FileText,
                     }) { Tag = e };
@@ -636,6 +672,7 @@ public class MainForm : Form
         hashButton.Enabled = have && e?.NewIso != null;
         editionsButton.Enabled = have && e?.NewIso is { NeedsEsdConvert: true, Editions.Count: > 0 };
         setupButton.Enabled = have && e?.NewIso is { IsWindows: true };
+        persistButton.Enabled = have && e != null && (e.CanPersist || e.NewIso == null && e.Existing is { IsWindows: false, CasperChecked: not true });
         countdownSeconds.Enabled = !busy && countdownCheck.Checked;
         freshButton.Visible = plan is { Fresh: false };
         freshButton.Enabled = !busy;
@@ -692,6 +729,12 @@ public class MainForm : Form
         foreach (var r in plan.Removed) lines.Add($"  Remove: {r.MenuName}");
         foreach (var e in plan.Entries.Where(e => e.IsReplace)) lines.Add($"  Replace: {e.Existing!.MenuName} with {e.NewIso!.FileName}");
         foreach (var e in plan.Entries.Where(e => e.IsNew && !plan.Fresh)) lines.Add($"  Add: {e.NewIso!.FileName}");
+        if (plan.RemoveForeign && plan.ForeignPartitions.Count > 0)
+            lines.Add($"  Remove the partition(s) Ubuntu made by itself ({Format.Size(plan.ForeignPartitions.Sum(f => f.Size))})");
+        foreach (var e in plan.Entries.Where(x => x.PersistChanged))
+            lines.Add(e.MakesPersist
+                ? $"  {GrubConfig.CleanName(e.MenuName)}: saved files, {Format.Size(Core.Layout.RoundUp(e.PersistBytes))}" + (e.DropsPersist ? " (new and empty: the files saved now are deleted)" : "")
+                : $"  {GrubConfig.CleanName(e.MenuName)}: saved files turned off (the files saved now are deleted)");
         if (plan.ToolsChanged)
             lines.Add(plan.ToolsBytes == 0
                 ? $"  Remove the tools partition and its files ({Format.Size(plan.ToolsUsedBytes)})"

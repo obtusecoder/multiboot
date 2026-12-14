@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.4.3",
+    "date": "2026-12-14",
+    "changes": [
+      "Ubuntu saved files: Saved files... on an Ubuntu-type ISO (Ubuntu, its flavours, Linux Mint) keeps your files, settings and apps between starts. Pick the space with a slider; the guide shows what's left for ISOs. The menu then has two lines: \"keeps your files\" and \"fresh (to install)\", so an installed Ubuntu never gets anything of yours.",
+      "The saved files go in their own partition (ext4, written by this app and read back to check it). Windows doesn't give it a drive letter. Only one Ubuntu entry can keep files at a time.",
+      "Fix: Ubuntu started from the stick made a partition in the stick's free space by itself, taking the room meant for more ISOs. Ubuntu ISOs are now told not to (\"nopersistent\" in their own menu); ones already on the stick get this the next time you apply changes or click Update boot menu. If Ubuntu already made one, you're asked whether to remove it when the stick is opened.",
+      "Partition map shows saved-files partitions and partitions made by Ubuntu.",
+      "Command line: --persist <GB|none> (after --add/--replace), --persist-entry <n> <GB|none>, --remove-other."
+    ]
+  },
+  {
     "version": "0.4.2",
     "date": "2026-12-14",
     "changes": [

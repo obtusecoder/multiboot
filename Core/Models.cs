@@ -22,6 +22,10 @@ public class PartInfo
     public string Guid { get; set; } = "";
     public string Letter { get; set; } = "";   // "" when it has no drive letter
     public string Label { get; set; } = "";
+    /// <summary>GPT partition type, e.g. {ebd0a0a2-...} for normal Windows partitions.</summary>
+    public string GptType { get; set; } = "";
+
+    public bool IsLinuxType => GptType.Trim('{', '}').Equals(Casper.LinuxGptType.Trim('{', '}'), StringComparison.OrdinalIgnoreCase);
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -104,7 +108,10 @@ public class IsoImage
         : string.Equals(ExpectedSha256, Sha256, StringComparison.OrdinalIgnoreCase) ? HashStatus.Verified
         : HashStatus.Mismatch;
 
-    public string TypeText => IsWindows ? "Windows" : "Other (UEFI)";
+    /// <summary>Ubuntu-type live system (casper) whose start-up can be copied into the menu; null otherwise.</summary>
+    public CasperBoot? Casper { get; set; }
+
+    public string TypeText => IsWindows ? "Windows" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
 }
 
 /// <summary>
@@ -155,6 +162,18 @@ public class StickEntry
     public long PartitionBytes { get; set; }
     public long ContentBytes { get; set; }
     public DateTime WrittenUtc { get; set; }
+
+    /// <summary>Ubuntu-type ISO: how its live system starts (for the "keeps your files" entry). Null otherwise.</summary>
+    public CasperBoot? Casper { get; set; }
+    /// <summary>
+    /// True once its menu files have "nopersistent" (or it was found not to be Ubuntu-type).
+    /// Null/false on entries written before 0.4.3: checked when the stick is next changed or its menu updated.
+    /// </summary>
+    public bool? CasperChecked { get; set; }
+
+    /// <summary>Ubuntu's saved-files partition (ext4, label "writable"), if this entry has one.</summary>
+    public string? PersistPartitionGuid { get; set; }
+    public long PersistBytes { get; set; }
 }
 
 public static class Format
