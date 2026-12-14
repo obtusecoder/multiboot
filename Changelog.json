@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.2",
+    "date": "2026-12-14",
+    "changes": [
+      "Fixed: building a new stick failed with \"The disk has already been initialized\" on USB drives that Windows leaves set up after erasing them.",
+      "Error messages are now short and readable instead of PowerShell's raw output."
+    ]
+  },
+  {
     "version": "0.2.1",
     "date": "2026-12-14",
     "changes": [

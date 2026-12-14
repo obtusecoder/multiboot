@@ -52,7 +52,14 @@ $d = Get-Disk -Number {disk}
 if ($d.IsOffline)  {{ Set-Disk -Number {disk} -IsOffline $false }}
 if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}
 if ($d.PartitionStyle -ne 'RAW') {{ Clear-Disk -Number {disk} -RemoveData -RemoveOEM -Confirm:$false }}
-Initialize-Disk -Number {disk} -PartitionStyle GPT
+# Most disks are blank (RAW) after Clear-Disk, but some USB drives stay set up as MBR or GPT
+$d = Get-Disk -Number {disk}
+switch ($d.PartitionStyle) {{
+    'RAW' {{ Initialize-Disk -Number {disk} -PartitionStyle GPT }}
+    'MBR' {{ Set-Disk -Number {disk} -PartitionStyle GPT }}
+}}
+$d = Get-Disk -Number {disk}
+if ($d.PartitionStyle -ne 'GPT') {{ throw ""The USB drive could not be set up as GPT (it is $($d.PartitionStyle)).""  }}
 # Windows can add a reserved partition on its own; remove it so the boot partition comes first
 Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false");
     }
