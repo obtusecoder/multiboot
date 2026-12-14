@@ -440,7 +440,7 @@ public class Applier
         bool touchedOld = false;
         PartInfo? created = null;
         bool complete = false;
-        string? temp = null;
+        string? temp = null, bootTemp = null;
 
         Step($"Mounting {iso.FileName}", show: false);
         SetActivity($"Preparing {what}", false, "Opening the ISO");
@@ -496,6 +496,19 @@ public class Applier
                 }
                 else extra.Add(tempWim);
                 onStick = iso.ContentBytes - iso.EsdBytes + extra.Sum(f => new FileInfo(f).Length);
+            }
+
+            // Automatic setup and drivers go into this ISO's own Setup image (boot.wim), so only this
+            // installer uses them, not another Windows installer on the same stick
+            string bootWim = Path.Combine(src, @"sources\boot.wim");
+            string? newBootWim = null;
+            if (iso.IsWindows && iso.Setup.ChangesBootImage && File.Exists(bootWim))
+            {
+                long bootBytes = new FileInfo(bootWim).Length;
+                bootTemp = MakeTemp(bootBytes * 3 + 512 * Format.MiB);
+                newBootWim = CustomizeBootImage(iso, bootWim, bootTemp, what, ct);
+                extra.Add(newBootWim);
+                onStick += new FileInfo(newBootWim).Length - bootBytes;
             }
 
             // Progress now uses the real size instead of the estimate
@@ -560,6 +573,7 @@ public class Applier
                 // A Windows install image over 4 GB was prepared above instead
                 if (iso.NeedsWimSplit && file.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)) continue;
                 if (iso.NeedsEsdConvert && file.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase)) continue;
+                if (newBootWim != null && file.FullName.Equals(bootWim, StringComparison.OrdinalIgnoreCase)) continue;
                 copier.Copy(file.FullName, Path.Combine(target, Path.GetRelativePath(src, file.FullName)), ct);
             }
             foreach (var f in extra.OrderBy(f => Path.GetFileName(f).Length).ThenBy(f => f))
@@ -607,6 +621,7 @@ public class Applier
                 IsWindows = iso.IsWindows,
                 NeedsDriveLetter = iso.WindowsBased,
                 Editions = iso.NeedsEsdConvert ? iso.KeptEditions.Select(k => k.Name).ToList() : new(),
+                SetupSummary = iso.IsWindows ? iso.Setup.Summary : "",
                 OriginalLabel = iso.VolumeLabel,
                 FatLabel = label,
                 PartitionGuid = part.Guid,
@@ -619,6 +634,7 @@ public class Applier
         {
             if (!wasMounted) IsoService.Dismount(iso.Path);
             if (temp != null) try { Directory.Delete(temp, true); } catch { /* temp clean-up only */ }
+            if (bootTemp != null) try { Directory.Delete(bootTemp, true); } catch { /* temp clean-up only */ }
             if (!complete)
             {
                 if (created != null)
@@ -690,6 +706,73 @@ public class Applier
         HashStatus.Mismatch => $"DOES NOT MATCH {iso.ExpectedSource}",
         _ => "not checked (no expected hash given)",
     };
+
+    /// <summary>
+    /// Copies the ISO's Setup image (boot.wim) to this PC, opens its Setup part with DISM, adds the
+    /// chosen drivers and the answer file (Autounattend.xml), and saves it. Returns the new boot.wim.
+    /// If anything fails or the build is cancelled, the opened image is closed without saving.
+    /// </summary>
+    string CustomizeBootImage(IsoImage iso, string bootWim, string temp, string what, CancellationToken ct)
+    {
+        string work = Path.Combine(temp, "boot.wim");
+        string mount = Path.Combine(temp, "mount");
+        Directory.CreateDirectory(mount);
+        Step($"Preparing Windows Setup's image for {iso.FileName}", show: false);
+        SetActivity($"Customising Windows Setup ({what})", false, "Copying Setup's image to this PC");
+        File.Copy(bootWim, work, true);
+        File.SetAttributes(work, FileAttributes.Normal);   // files from an ISO are read-only
+
+        var (index, language) = SetupImageInfo(work);
+        Say($"    Customising Windows Setup (image {index}, language {language ?? "unknown"}): {iso.Setup.Summary}");
+        SetActivity($"Customising Windows Setup ({what})", false, "Opening Setup's image (DISM)");
+        RunDism($"/Mount-Image /ImageFile:\"{work}\" /Index:{index} /MountDir:\"{mount}\"", ct);
+        bool mounted = true;
+        try
+        {
+            foreach (var folder in iso.Setup.DriverFolders)
+            {
+                ct.ThrowIfCancellationRequested();
+                Say($"    Adding drivers from {folder}");
+                SetActivity($"Customising Windows Setup ({what})", false, $"Adding drivers from {Path.GetFileName(folder.TrimEnd('\\'))}");
+                RunDism($"/Image:\"{mount}\" /Add-Driver /Driver:\"{folder}\" /Recurse", ct);
+            }
+            if (iso.Setup.Enabled)
+            {
+                Say("    Adding the automatic setup answer file");
+                File.WriteAllText(Path.Combine(mount, "Autounattend.xml"), UnattendBuilder.Build(iso.Setup, language), new UTF8Encoding(false));
+            }
+            SetActivity($"Customising Windows Setup ({what})", false, "Saving Setup's image (DISM)");
+            RunDism($"/Unmount-Image /MountDir:\"{mount}\" /Commit", ct);
+            mounted = false;
+        }
+        finally
+        {
+            if (mounted)
+            {
+                // Close it without saving; never leave an image open on this PC
+                try { RunDism($"/Unmount-Image /MountDir:\"{mount}\" /Discard", CancellationToken.None); } catch { /* next line tidies up */ }
+                try { RunDism("/Cleanup-Mountpoints", CancellationToken.None); } catch { /* best effort */ }
+            }
+        }
+        return work;
+    }
+
+    /// <summary>Index of the Setup image inside boot.wim (normally 2) and its language (e.g. en-GB).</summary>
+    static (int Index, string? Language) SetupImageInfo(string bootWim)
+    {
+        string r = PowerShellRunner.Run($@"
+$imgs = @(Get-WindowsImage -ImagePath {PowerShellRunner.Quote(bootWim)})
+$setup = $imgs | Where-Object {{ $_.ImageName -like '*Setup*' }} | Select-Object -First 1
+if (-not $setup) {{ $setup = $imgs | Select-Object -Last 1 }}
+$full = Get-WindowsImage -ImagePath {PowerShellRunner.Quote(bootWim)} -Index $setup.ImageIndex
+$lang = ''
+if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageIndex] }}
+""$($setup.ImageIndex)|$lang""");
+        var parts = r.Trim().Split('|');
+        int idx = int.TryParse(parts[0], out int n) ? n : 2;
+        string? lang = parts.Length > 1 && parts[1].Trim().Length > 0 ? parts[1].Trim() : null;
+        return (idx, lang);
+    }
 
     /// <summary>A temporary folder on this PC, after checking there's room for the work.</summary>
     static string MakeTemp(long needBytes)
@@ -843,6 +926,8 @@ public class Applier
                           (iso.WimBytes > 0 ? $", install.wim {iso.WimBytes:N0}" : "") +
                           (iso.EsdBytes > 0 ? $", install.esd {iso.EsdBytes:N0}" : "") +
                           $", SHA-256 {Format.Hash(iso.HashStatus).ToLowerInvariant()}\r\n" +
+                          (iso.IsWindows && iso.Setup.Summary.Length > 0 ? $"    Windows Setup: {iso.Setup.Summary}" +
+                              (iso.Setup.DriverFolders.Count > 0 ? $" ({string.Join("; ", iso.Setup.DriverFolders)})" : "") + "\r\n" : "") +
                           (iso.NeedsEsdConvert && iso.Editions.Count > 0
                               ? $"    Windows editions kept ({iso.KeepEditions.Count} of {iso.Editions.Count}): {string.Join(", ", iso.KeptEditions.Select(k => k.Name))}\r\n"
                               : ""));

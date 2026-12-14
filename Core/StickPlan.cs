@@ -201,6 +201,12 @@ public class StickPlan
                 if (iso.HashStatus == HashStatus.Mismatch)
                     problems.Add($"{iso.FileName} does not match its expected SHA-256 ({iso.ExpectedSource}). " +
                                  "The file may be damaged or not the real one. Download it again, or correct the hash.");
+                foreach (var problem in iso.Setup.Validate()) problems.Add($"{iso.FileName}: {problem}");
+                foreach (var folder in iso.Setup.DriverFolders)
+                    if (!Directory.Exists(folder))
+                        problems.Add($"{iso.FileName}: driver folder not found: {folder}");
+                    else if (!Directory.EnumerateFiles(folder, "*.inf", SearchOption.AllDirectories).Any())
+                        problems.Add($"{iso.FileName}: no drivers (.inf files) in {folder}");
                 if (e.NeededBytes > Fat32MaxVolume)
                     problems.Add($"{iso.FileName} is too large for a single FAT32 partition (over 32 GB).");
             }

@@ -58,6 +58,22 @@ After a build, change or boot menu update:
 Nothing on a USB stick can switch AutoPlay off (Windows ignores autorun.inf on USB drives); on
 other PCs, set AutoPlay for removable drives to "Take no action".
 
+### Windows setup and drivers
+
+For a Windows installer you're adding or replacing, **Windows setup...** sets up:
+
+- **Automatic setup**: local account (no Microsoft account or internet needed), optional account name
+  (created as an administrator with no password; Windows asks for a new password at the first sign-in,
+  so none is stored on the stick), skip hardware checks (TPM, Secure Boot, RAM, CPU), UK region,
+  keyboard and time zone, skip the privacy questions, skip the Wi-Fi screen, no automatic BitLocker,
+  computer name, organisation, edition (Home/Pro, via Microsoft's generic install keys) or a product key.
+  You still choose the disk, so it's always a clean install where you pick.
+- **Drivers**: folders of drivers (.inf) added to Setup, e.g. Intel RST/VMD so Setup can see the disk.
+
+Both go inside that ISO's own Setup image (`sources\boot.wim`, changed with DISM on this PC), not at the
+root of the stick: Windows Setup searches every drive's root for an answer file, so a root-level one
+would also be used by other Windows installers on the same stick.
+
 ### Check stick
 
 **Check stick** reads every file on the stick back (bypassing Windows' cache) and compares it with the

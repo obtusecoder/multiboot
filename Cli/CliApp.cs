@@ -35,6 +35,12 @@ public static class CliApp
   After --add or --replace:
       --sha256 <hash>             the ISO's expected SHA-256
       --name ""<name>""             menu name (default: the ISO's file name)
+      --auto-setup                Windows: automatic setup (local account, skip hardware checks,
+                                  UK region, skip privacy questions, no automatic BitLocker)
+      --account <name>            Windows: create this local account (password set at first sign-in)
+      --computer-name <name>      Windows: computer name
+      --edition <home|pro>        Windows: install this edition without asking
+      --drivers <folder>          Windows: add the drivers in this folder to Setup (repeatable)
       --editions <list>           Windows ISOs with a large install.esd: editions to keep,
                                   e.g. ""Home,Pro"" or ""all"" (default: Home and Pro)
 
@@ -52,7 +58,12 @@ public static class CliApp
   *CHECKSUM). Running MultiBootUSB with no options opens the window instead.
 ";
 
-    record AddOp(string Path) { public string? Hash; public string? Name; public string? Editions; }
+    record AddOp(string Path)
+    {
+        public string? Hash; public string? Name; public string? Editions;
+        public bool AutoSetup; public string? Account; public string? ComputerName; public string? Edition;
+        public List<string> Drivers = new();
+    }
 
     public static int Run(string[] args)
     {
@@ -114,6 +125,21 @@ public static class CliApp
                     case "--name":
                         if (lastIso == null) throw new ArgumentException("--name must come after --add or --replace.");
                         lastIso.Name = Next("a name");
+                        break;
+                    case "--auto-setup":
+                        (lastIso ?? throw new ArgumentException("--auto-setup must come after --add or --replace.")).AutoSetup = true;
+                        break;
+                    case "--account":
+                        (lastIso ?? throw new ArgumentException("--account must come after --add or --replace.")).Account = Next("an account name");
+                        break;
+                    case "--computer-name":
+                        (lastIso ?? throw new ArgumentException("--computer-name must come after --add or --replace.")).ComputerName = Next("a computer name");
+                        break;
+                    case "--edition":
+                        (lastIso ?? throw new ArgumentException("--edition must come after --add or --replace.")).Edition = Next("home or pro");
+                        break;
+                    case "--drivers":
+                        (lastIso ?? throw new ArgumentException("--drivers must come after --add or --replace.")).Drivers.Add(Path.GetFullPath(Next("a folder")));
                         break;
                     case "--editions":
                         if (lastIso == null) throw new ArgumentException("--editions must come after --add or --replace.");
@@ -287,6 +313,26 @@ public static class CliApp
         Console.WriteLine($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" +
                           (iso.NeedsWimSplit ? ", install.wim will be split" : "") +
                           (iso.NeedsEsdConvert ? ", install.esd will be converted to .wim and split (adds 10-30 minutes)" : ""));
+        if (iso.IsWindows)
+        {
+            if (op.AutoSetup || op.Account != null || op.ComputerName != null || op.Edition != null)
+            {
+                iso.Setup.Enabled = true;
+                iso.Setup.AccountName = op.Account ?? "";
+                iso.Setup.ComputerName = op.ComputerName ?? "";
+                iso.Setup.Edition = op.Edition?.ToLowerInvariant() switch
+                {
+                    null => SetupEdition.Ask,
+                    "home" => SetupEdition.Home,
+                    "pro" => SetupEdition.Pro,
+                    _ => throw new ArgumentException("--edition must be home or pro."),
+                };
+            }
+            iso.Setup.DriverFolders = op.Drivers;
+            if (iso.Setup.Summary.Length > 0) Console.WriteLine($"    Windows Setup: {iso.Setup.Summary}");
+        }
+        else if (op.AutoSetup || op.Account != null || op.ComputerName != null || op.Edition != null || op.Drivers.Count > 0)
+            throw new ArgumentException($"{iso.FileName} isn't a Windows installer, so --auto-setup, --account, --computer-name, --edition and --drivers don't apply.");
         if (iso.NeedsEsdConvert && iso.Editions.Count > 0)
         {
             if (op.Editions != null) iso.KeepEditions = PickEditions(iso.Editions, op.Editions);

@@ -47,6 +47,9 @@ public class IsoImage
     /// </summary>
     public bool WindowsBased { get; set; }
 
+    /// <summary>Automatic setup and drivers (Windows installers only).</summary>
+    public WindowsSetupOptions Setup { get; set; } = new();
+
     /// <summary>Windows install.wim over 4 GB, which gets split into .swm parts for FAT32.</summary>
     public long WimBytes { get; set; }
     public bool NeedsWimSplit => IsWindows && WimBytes >= Format.Fat32MaxFile;
@@ -140,6 +143,8 @@ public class StickEntry
     public bool? NeedsDriveLetter { get; set; }
     /// <summary>Windows editions kept when install.esd was converted (empty = all, or not applicable).</summary>
     public List<string> Editions { get; set; } = new();
+    /// <summary>"automatic setup, 1 driver folder" when Setup was customised; empty otherwise.</summary>
+    public string SetupSummary { get; set; } = "";
     public string OriginalLabel { get; set; } = "";
     public string FatLabel { get; set; } = "";
     public string PartitionGuid { get; set; } = "";

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.4.1",
+    "date": "2026-12-14",
+    "changes": [
+      "Windows setup... for Windows installers: automatic setup with a local account (no Microsoft account or internet), optional account name (password asked at first sign-in, none stored on the stick), skip hardware checks, UK region/keyboard/time zone, skip privacy questions, skip Wi-Fi screen, no automatic BitLocker, computer name, organisation, edition (Home/Pro) and product key. You still choose the disk, so it's always a clean install where you pick.",
+      "Drivers: add folders of drivers (e.g. Intel RST/VMD) to a Windows installer's Setup, so Setup can see the disk on new laptops.",
+      "The answer file and drivers go inside that installer's own Setup image, so other Windows installers on the same stick aren't affected.",
+      "Command line: --auto-setup, --account, --computer-name, --edition, --drivers after --add or --replace."
+    ]
+  },
+  {
     "version": "0.4.0",
     "date": "2026-12-14",
     "changes": [

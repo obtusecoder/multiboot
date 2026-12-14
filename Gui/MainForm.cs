@@ -29,6 +29,8 @@ public class MainForm : Form
     readonly Button downButton = new() { Text = "Move down", AutoSize = true };
     readonly Button hashButton = new() { Text = "Set SHA-256...", AutoSize = true };
     readonly Button editionsButton = new() { Text = "Editions...", AutoSize = true };
+    readonly Button setupButton = new() { Text = "Windows setup...", AutoSize = true };
+    WindowsSetupOptions? lastSetup;   // reused for the next Windows ISO added in this session
     readonly Button cancelButton = new() { Text = "Cancel build", AutoSize = true, Visible = false };
     CancellationTokenSource? cancelSource;
     bool closeWhenStopped;   // the window was closed during a build: close once it has stopped
@@ -124,6 +126,7 @@ public class MainForm : Form
 
         var modeRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
         modeRow.Controls.AddRange(new Control[] { modeLabel, checkButton, bootMenuButton, freshButton });
+        tips.SetToolTip(setupButton, "Automatic setup and drivers for a Windows installer you're adding or replacing.\nTo change them for one already on the stick, Replace it with the same ISO.");
         tips.SetToolTip(checkButton, "Reads everything on the stick back and compares it with what was written,\nto catch a failing USB drive before you need it.");
         tips.SetToolTip(bootMenuButton, "Rewrites only the stick's boot menu and boot files with this version's.\nNo ISO is touched; takes a few seconds.");
         Row(modeRow);
@@ -131,7 +134,7 @@ public class MainForm : Form
         Row(list, SizeType.Percent, 55);
 
         var editRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton, editionsButton });
+        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton, editionsButton, setupButton });
         Row(editRow);
 
         var menuRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
@@ -185,6 +188,7 @@ public class MainForm : Form
         downButton.Click += (_, _) => MoveSelected(+1);
         hashButton.Click += (_, _) => SetHash();
         editionsButton.Click += (_, _) => ChooseEditions();
+        setupButton.Click += (_, _) => ChooseSetup();
         cancelButton.Click += (_, _) => CancelBuild();
         list.SelectedIndexChanged += (_, _) => UpdateButtons();
         list.BeforeLabelEdit += (_, e) => e.CancelEdit = busy;
@@ -486,6 +490,11 @@ public class MainForm : Form
                     break;
                 default: Log("    SHA-256 not checked: no checksum file found. Use Set SHA-256 to paste the published hash."); break;
             }
+            if (iso.IsWindows && lastSetup != null)
+            {
+                iso.Setup = lastSetup.Clone();
+                if (iso.Setup.Summary.Length > 0) Log($"    Using the same Windows setup choices as before ({iso.Setup.Summary}); change them with Windows setup...");
+            }
             if (iso.NeedsEsdConvert && iso.Editions.Count > 0)
                 Log($"    Windows editions kept: {string.Join(", ", iso.KeptEditions.Select(k => k.Name))} " +
                     $"({iso.KeepEditions.Count} of {iso.Editions.Count}; use Editions... to change)");
@@ -532,7 +541,8 @@ public class MainForm : Form
                     var item = new ListViewItem(new[]
                     {
                         e.MenuName,
-                        e.NewIso?.EditionsText is { Length: > 0 } ed ? $"{e.StatusText} · {ed}" : e.StatusText,
+                        string.Join(" · ", new[] { e.StatusText, e.NewIso?.EditionsText ?? "",
+                            e.NewIso is { IsWindows: true } wi ? wi.Setup.Summary : e.Existing?.SetupSummary ?? "" }.Where(x => x.Length > 0)),
                         e.HashText, e.SizeText,
                         e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {e.NewIso!.Path}" : e.FileText,
                     }) { Tag = e };
@@ -585,6 +595,7 @@ public class MainForm : Form
         downButton.Enabled = have && e != null && plan!.Entries.IndexOf(e) < plan.Entries.Count - 1;
         hashButton.Enabled = have && e?.NewIso != null;
         editionsButton.Enabled = have && e?.NewIso is { NeedsEsdConvert: true, Editions.Count: > 0 };
+        setupButton.Enabled = have && e?.NewIso is { IsWindows: true };
         countdownSeconds.Enabled = !busy && countdownCheck.Checked;
         freshButton.Visible = plan is { Fresh: false };
         freshButton.Enabled = !busy;
@@ -857,6 +868,18 @@ public class MainForm : Form
         cancelButton.Enabled = false;
         cancelButton.Text = "Stopping...";
         Log("Cancelling: stopping at the next safe point...");
+    }
+
+    /// <summary>Automatic setup and drivers for a Windows installer being added or replaced.</summary>
+    void ChooseSetup()
+    {
+        if (Selected?.NewIso is not { IsWindows: true } iso) return;
+        using var dlg = new SetupDialog(iso.FileName, iso.Setup);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        iso.Setup = dlg.Result;
+        lastSetup = dlg.Result.Clone();
+        Log($"{iso.FileName}: {(iso.Setup.Summary.Length > 0 ? iso.Setup.Summary : "no automatic setup or drivers")}");
+        RefreshAll(Selected);
     }
 
     /// <summary>Lets the user pick which Windows editions to keep when install.esd is converted.</summary>
