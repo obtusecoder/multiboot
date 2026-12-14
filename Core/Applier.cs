@@ -174,7 +174,16 @@ public class Applier
         }
     }
 
-    void Report(long work, long total) => Progress?.Invoke((int)Math.Clamp(100.0 * work / total, 0, 99));
+    int lastPercent = -1;
+
+    /// <summary>Tells the window the progress, but only when the percentage changes.</summary>
+    void Report(long work, long total)
+    {
+        int pct = (int)Math.Clamp(100.0 * work / total, 0, 99);
+        if (pct == lastPercent) return;
+        lastPercent = pct;
+        Progress?.Invoke(pct);
+    }
 
     static void CheckSameDisk(UsbDisk disk)
     {
@@ -245,7 +254,7 @@ public class Applier
                 {
                     Say($"    Converting edition {n + 1} of {editions.Count}: {editions[n].Name}");
                     RunDism($"/Export-Image /SourceImageFile:\"{esd}\" /SourceIndex:{editions[n].Index} " +
-                            $"/DestinationImageFile:\"{tempWim}\" /Compress:max /CheckIntegrity");
+                            $"/DestinationImageFile:\"{tempWim}\" /Compress:max");
                 }
                 long wimBytes = new FileInfo(tempWim).Length;
                 if (wimBytes >= Format.Fat32MaxFile)

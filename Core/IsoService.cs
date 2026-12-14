@@ -8,20 +8,24 @@ public static class IsoService
     /// Mounts the ISO with Windows' built-in ISO support and returns its drive root,
     /// e.g. "F:\". If the ISO is already mounted, the existing drive letter is used.
     /// </summary>
-    public static string Mount(string isoPath)
+    public static string Mount(string isoPath) => MountWithLabel(isoPath).Root;
+
+    /// <summary>Mounts the ISO and returns its drive root and volume label (one PowerShell call).</summary>
+    public static (string Root, string Label) MountWithLabel(string isoPath)
     {
         string q = PowerShellRunner.Quote(isoPath);
-        string letter = PowerShellRunner.Run($@"
+        string result = PowerShellRunner.Run($@"
 $img = Get-DiskImage -ImagePath {q}
 if (-not $img.Attached) {{ $img = Mount-DiskImage -ImagePath {q} -StorageType ISO -PassThru }}
 # The drive letter can take a moment to appear after mounting
 for ($i = 0; $i -lt 20; $i++) {{
-    $l = (Get-DiskImage -ImagePath {q} | Get-Volume).DriveLetter
-    if ($l) {{ Write-Output $l; exit 0 }}
+    $v = Get-DiskImage -ImagePath {q} | Get-Volume
+    if ($v.DriveLetter) {{ Write-Output ""$($v.DriveLetter)|$($v.FileSystemLabel)""; exit 0 }}
     Start-Sleep -Milliseconds 500
 }}
 throw 'The ISO mounted but Windows did not give it a drive letter.'");
-        return letter.Trim() + @":\";
+        var parts = result.Trim().Split('|', 2);
+        return (parts[0].Trim() + @":\", parts.Length > 1 ? parts[1] : "");
     }
 
     public static void Dismount(string isoPath)
@@ -39,11 +43,15 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
     public static IsoImage Analyse(string isoPath, Action<string>? log = null)
     {
         var iso = new IsoImage { Path = Path.GetFullPath(isoPath) };
-        string root = Mount(iso.Path);
+
+        // The SHA-256 is worked out at the same time as the ISO is checked
+        log?.Invoke($"    Working out SHA-256 of {iso.FileName}...");
+        var hashTask = Task.Run(() => Sha256OfFile(iso.Path));
+
+        var (root, label) = MountWithLabel(iso.Path);
         try
         {
-            iso.VolumeLabel = PowerShellRunner.Run(
-                $"(Get-DiskImage -ImagePath {PowerShellRunner.Quote(iso.Path)} | Get-Volume).FileSystemLabel");
+            iso.VolumeLabel = label;
 
             if (!File.Exists(Path.Combine(root, @"EFI\BOOT\BOOTX64.EFI")))
                 throw new InvalidOperationException(
@@ -66,13 +74,17 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
                         "and can't be split.");
             }
         }
+        catch
+        {
+            try { hashTask.Wait(); } catch { /* the check failed anyway */ }
+            throw;
+        }
         finally
         {
             Dismount(iso.Path);
         }
 
-        log?.Invoke($"    Working out SHA-256 of {iso.FileName}...");
-        iso.Sha256 = Sha256OfFile(iso.Path);
+        iso.Sha256 = hashTask.GetAwaiter().GetResult();
 
         var found = HashService.FindExpected(iso.Path);
         if (found != null)
@@ -85,7 +97,12 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
 
     public static string Sha256OfFile(string path)
     {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
-        return Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+        // Big reads straight into one buffer: much faster than small buffered reads on multi-GB files
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buf = new byte[4 * 1024 * 1024];
+        int read;
+        while ((read = fs.Read(buf, 0, buf.Length)) > 0) hash.AppendData(buf, 0, read);
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 }

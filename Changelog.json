@@ -1,9 +1,15 @@
 [
   {
     "version": "0.2.4",
-    "date": "",
+    "date": "2026-12-14",
     "changes": [
-      "The Help menu is now at the top right of the window."
+      "The Help menu is now at the top right of the window.",
+      "Faster: small files on Windows ISOs are read once instead of twice; the ISO's SHA-256 is worked out while the ISO is being checked, with bigger reads; converting install.esd skips a second full read; fewer PowerShell steps.",
+      "Fixed: buttons could become clickable while a drive was still being read.",
+      "Fixed: an unexpected error now shows a message instead of closing the app.",
+      "Fixed: names with accents or symbols could come back garbled from Windows.",
+      "Fixed: an update to a folder that can't be written to now says so clearly and leaves no partial download behind.",
+      "A damaged stick.json is treated as \"not a MultiBoot stick\" instead of an error."
     ]
   },
   {

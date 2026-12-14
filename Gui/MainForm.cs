@@ -51,7 +51,10 @@ public class MainForm : Form
     readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 60_000 };
 
     StickPlan? plan;
-    bool busy;
+    // Counts jobs in progress (reading a drive, checking ISOs, building...). Several can
+    // overlap, e.g. Refresh then opening the drive, so a single true/false isn't enough.
+    int busyCount;
+    bool busy => busyCount > 0;
     bool loadingUi;
     readonly AppSettings settings = AppSettings.Load();
     UpdateInfo? update;
@@ -400,7 +403,7 @@ public class MainForm : Form
             int disk = plan.Disk.Number;
             var iso = await Task.Run(() =>
             {
-                if (DiskService.DiskNumberOfPath(path) == disk)
+                if (DiskService.DiskOf(path, DiskService.DiskNumbersByLetter()) == disk)
                     throw new InvalidOperationException("it's stored on the USB drive being written to. Copy it to this PC first.");
                 return IsoService.Analyse(path, Log);
             });
@@ -525,8 +528,8 @@ public class MainForm : Form
 
     void SetBusy(bool on)
     {
-        busy = on;
-        UseWaitCursor = on;
+        busyCount = Math.Max(0, busyCount + (on ? 1 : -1));
+        UseWaitCursor = busy;
         UpdateButtons();
     }
 

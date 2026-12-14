@@ -34,15 +34,29 @@ ConvertTo-Json -InputObject $p -Compress");
         return JsonSerializer.Deserialize<List<PartInfo>>(json, Json) ?? new();
     }
 
-    /// <summary>The disk number a local path is on, or null (network path, or not found).</summary>
-    public static int? DiskNumberOfPath(string path)
+    /// <summary>Which disk each drive letter is on (one PowerShell call for any number of paths).</summary>
+    public static Dictionary<char, int> DiskNumbersByLetter()
+    {
+        string r = PowerShellRunner.Run(
+            "Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and [char]::IsLetter($_.DriveLetter) } | " +
+            "ForEach-Object { \"$($_.DriveLetter)|$($_.DiskNumber)\" }");
+        var map = new Dictionary<char, int>();
+        foreach (var line in r.Split('\n'))
+        {
+            var p = line.Trim().Split('|');
+            if (p.Length == 2 && p[0].Length == 1 && int.TryParse(p[1], out int n)) map[char.ToUpperInvariant(p[0][0])] = n;
+        }
+        return map;
+    }
+
+    /// <summary>The disk a path is on, using a map from DiskNumbersByLetter. Null for network paths.</summary>
+    public static int? DiskOf(string path, Dictionary<char, int> map)
     {
         string root = Path.GetPathRoot(Path.GetFullPath(path)) ?? "";
         if (root.Length < 2 || root[1] != ':') return null;
-        string r = PowerShellRunner.Run(
-            $"$p = Get-Partition -DriveLetter {root[0]} -ErrorAction SilentlyContinue; if ($p) {{ $p.DiskNumber }}");
-        return int.TryParse(r, out int n) ? n : null;
+        return map.TryGetValue(char.ToUpperInvariant(root[0]), out int n) ? n : null;
     }
+
 
     /// <summary>
     /// Erases the disk and sets it up as an empty GPT disk. Uses diskpart's "clean" and

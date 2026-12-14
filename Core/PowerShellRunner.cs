@@ -20,6 +20,8 @@ public static class PowerShellRunner
         // as one plain line (PowerShell's own error output is long and sometimes XML).
         string full =
             "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n" +
+            // Results are read as UTF-8, so names with accents or symbols come through intact
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
             "try {\n" + script + "\n}\n" +
             "catch {\n" +
             // Write-Output goes the same way as every other result, which is known to reach us

@@ -215,11 +215,13 @@ public class StickPlan
 
         problems.AddRange(PlanSpace().Errors);
 
-        if (full)
+        var newIsos = Entries.Where(e => e.NewIso != null).Select(e => e.NewIso!).ToList();
+        if (full && newIsos.Count > 0)
         {
-            foreach (var iso in Entries.Where(e => e.NewIso != null).Select(e => e.NewIso!))
+            var map = DiskService.DiskNumbersByLetter();
+            foreach (var iso in newIsos)
             {
-                if (DiskService.DiskNumberOfPath(iso.Path) == Disk.Number)
+                if (DiskService.DiskOf(iso.Path, map) == Disk.Number)
                     problems.Add($"{iso.FileName} is stored on the USB drive being written to. " +
                                  "Copy it to this PC first.");
             }

@@ -24,12 +24,19 @@ public static class StickStore
         var boot = parts.FirstOrDefault(p => p.Label.Equals(BootLabel, StringComparison.OrdinalIgnoreCase));
         if (boot == null) return null;
 
-        boot = DiskService.EnsureLetter(disk, boot.Guid);
+        if (boot.Letter.Length == 0)
+        {
+            boot = DiskService.EnsureLetter(disk, boot.Guid);
+            parts = DiskService.GetPartitions(disk);
+        }
         string path = Path.Combine(boot.Letter + @":\", ManifestPath);
         if (!File.Exists(path)) return null;
 
-        var m = JsonSerializer.Deserialize<StickManifest>(File.ReadAllText(path), Json);
+        StickManifest? m;
+        try { m = JsonSerializer.Deserialize<StickManifest>(File.ReadAllText(path), Json); }
+        catch (JsonException) { return null; }   // damaged: treat as not a MultiBoot stick
         if (m == null) return null;
-        return new OpenStick(m, boot, DiskService.GetPartitions(disk));
+        m.Entries ??= new();
+        return new OpenStick(m, boot, parts);
     }
 }

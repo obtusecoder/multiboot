@@ -29,7 +29,7 @@ public class FileCopier
         Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
         var info = new FileInfo(src);
 
-        if (Patch != null && info.Length <= 1024 * 1024)
+        if (Patch != null && info.Length <= 1024 * 1024 && IsConfigFile(src))
         {
             byte[] data = File.ReadAllBytes(src);
             byte[]? changed = Patch(src, data);
@@ -162,11 +162,17 @@ public class FileCopier
     /// the stick's label can differ. This rewrites the old label to the new one in those files.
     /// Returns null when the file doesn't need changing.
     /// </summary>
+    /// <summary>Boot config files that may mention the volume label (only these are ever changed).</summary>
+    public static bool IsConfigFile(string fileName)
+    {
+        string ext = Path.GetExtension(fileName);
+        return ext.Equals(".cfg", StringComparison.OrdinalIgnoreCase) || ext.Equals(".conf", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static byte[]? ReplaceLabel(string fileName, byte[] data, string oldLabel, string newLabel)
     {
         if (string.IsNullOrEmpty(oldLabel) || oldLabel == newLabel) return null;
-        string ext = Path.GetExtension(fileName).ToLowerInvariant();
-        if (ext != ".cfg" && ext != ".conf") return null;
+        if (!IsConfigFile(fileName)) return null;
 
         // Latin-1 maps every byte to one character and back, so nothing else in the file changes
         string text = Encoding.Latin1.GetString(data);

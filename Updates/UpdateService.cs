@@ -208,7 +208,17 @@ public static class UpdateService
         // Windows lets a running .exe be renamed (not overwritten), so: rename this one,
         // put the new one in its place, start it. The new copy deletes the .old file.
         TryDelete(OldPath);
-        File.Move(exe, OldPath);
+        try
+        {
+            File.Move(exe, OldPath);
+        }
+        catch (Exception ex)
+        {
+            TryDelete(part);
+            throw new InvalidOperationException(
+                $"Can't replace MultiBootUSB.exe in {Path.GetDirectoryName(exe)} ({ex.Message}). " +
+                "Move the .exe to a folder you can write to, such as Documents, and try again.");
+        }
         try
         {
             File.Move(part, exe);
