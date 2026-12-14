@@ -186,11 +186,21 @@ public static class CliApp
 
             var applier = new Applier();
             applier.Log += Console.WriteLine;
-            int last = -1;
-            applier.Progress += p =>
+            var meter = new SpeedMeter();
+            string lastActivity = "";
+            int lastTen = -1;
+            applier.Status += s =>
             {
-                if (p / 10 != last / 10) Console.WriteLine($"    {p}%");
-                last = p;
+                if (s.Activity != lastActivity) { meter.Reset(); lastActivity = s.Activity; }
+                if (!s.Measured) return;
+                meter.Add(s.WorkDone);
+                if (s.Percent / 10 == lastTen) return;
+                lastTen = s.Percent / 10;
+                double bps = meter.BytesPerSecond;
+                string extra = bps > 512 * 1024
+                    ? $", {SpeedMeter.Speed(bps)}, about {SpeedMeter.Remaining(TimeSpan.FromSeconds((s.WorkTotal - s.WorkDone) / bps))} left"
+                    : "";
+                Console.WriteLine($"    {s.Percent}%{extra}");
             };
             applier.Apply(plan);
             return 0;

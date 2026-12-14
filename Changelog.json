@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.8",
+    "date": "2026-12-14",
+    "changes": [
+      "Live status under the progress bar: what it's doing now, the file being copied or checked, how much of the current ISO is done, transfer speed, time left and time elapsed. While the Windows image is converted, it shows which edition and how long that step has taken.",
+      "The command line shows speed and time left with its progress."
+    ]
+  },
+  {
     "version": "0.2.7",
     "date": "2026-12-14",
     "changes": [

@@ -37,6 +37,15 @@ public class MainForm : Form
     readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
     readonly Button cliButton = new() { Text = "Open command line", AutoSize = true };
     readonly ProgressBar progress = new() { Dock = DockStyle.Fill, Height = 18 };
+
+    // Status under the progress bar: what it's doing, then amounts, speed and time
+    readonly Label activityLabel = new() { Dock = DockStyle.Top, AutoEllipsis = true, Height = 20, Padding = new Padding(0, 4, 0, 0) };
+    readonly Label statsLabel = new() { Dock = DockStyle.Top, AutoEllipsis = true, Height = 20, ForeColor = SystemColors.GrayText };
+    readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 1000 };
+    readonly SpeedMeter speed = new();
+    readonly Stopwatch buildClock = new();
+    readonly Stopwatch activityClock = new();
+    ProgressInfo? lastStatus;
     readonly TextBox logBox = new()
     {
         Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
@@ -129,6 +138,10 @@ public class MainForm : Form
         runRow.Controls.Add(runButtons);
         Row(runRow);
         Row(progress);
+        var statusPanel = new Panel { Dock = DockStyle.Top, Height = 42 };
+        statusPanel.Controls.Add(statsLabel);
+        statusPanel.Controls.Add(activityLabel);   // added last = shown on top
+        Row(statusPanel);
         Row(logBox, SizeType.Percent, 45);
 
         status.Items.AddRange(new ToolStripItem[] { versionLabel, updateLabel });
@@ -140,6 +153,7 @@ public class MainForm : Form
 
         // ---- events
         refreshButton.Click += (_, _) => LoadDisks();
+        statusTimer.Tick += (_, _) => RenderStatus();   // keeps the clocks moving during long steps
         diskBox.SelectedIndexChanged += (_, _) => { if (!loadingUi) OpenSelectedDisk(); };
         freshButton.Click += (_, _) => StartFresh();
         addButton.Click += (_, _) => AddIsos();
@@ -568,12 +582,20 @@ public class MainForm : Form
         var applier = new Applier();
         applier.Log += Log;
         applier.Progress += p => BeginInvoke(new Action(() => progress.Value = Math.Clamp(p, 0, 100)));
+        applier.Status += info => BeginInvoke(new Action(() => ShowStatus(info)));
         var thePlan = plan;
 
         SetBusy(true);
+        lastStatus = null;
+        speed.Reset();
+        buildClock.Restart();
+        activityClock.Restart();
+        statusTimer.Start();
+        bool finished = false;
         try
         {
             await Task.Run(() => applier.Apply(thePlan));
+            finished = true;
             MessageBox.Show(this, "The USB drive is ready.\n\nEject it safely before removing it.", Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
@@ -591,9 +613,52 @@ public class MainForm : Form
         }
         finally
         {
+            statusTimer.Stop();
+            buildClock.Stop();
+            activityLabel.Text = finished ? "Finished" : $"Stopped: {lastStatus?.Activity}";
+            statsLabel.Text = $"{(finished ? "Took" : "After")} {SpeedMeter.Clock(buildClock.Elapsed)}";
             SetBusy(false);
             OpenSelectedDisk();   // show what's on the stick now
         }
+    }
+
+    /// <summary>Updates the two status lines under the progress bar.</summary>
+    void ShowStatus(ProgressInfo info)
+    {
+        if (lastStatus == null || lastStatus.Activity != info.Activity)
+        {
+            speed.Reset();             // speeds of different steps (writing vs reading back) don't mix
+            activityClock.Restart();
+        }
+        if (info.Measured) speed.Add(info.WorkDone);
+        lastStatus = info;
+        RenderStatus();
+    }
+
+    void RenderStatus()
+    {
+        if (lastStatus is not ProgressInfo s) return;
+        activityLabel.Text = string.IsNullOrEmpty(s.Detail) ? s.Activity : $"{s.Activity}  ·  {s.Detail}";
+
+        var parts = new List<string>();
+        if (s.Measured)
+        {
+            if (s.ItemTotal > 0) parts.Add($"{Format.Size(s.ItemDone)} of {Format.Size(s.ItemTotal)}");
+            double bps = speed.BytesPerSecond;
+            if (bps > 0)
+            {
+                parts.Add(SpeedMeter.Speed(bps));
+                if (bps > 512 * 1024)
+                    parts.Add($"about {SpeedMeter.Remaining(TimeSpan.FromSeconds((s.WorkTotal - s.WorkDone) / bps))} left");
+            }
+        }
+        else
+        {
+            parts.Add($"this step {SpeedMeter.Clock(activityClock.Elapsed)}");
+        }
+        parts.Add($"{s.Percent}% overall");
+        parts.Add($"{SpeedMeter.Clock(buildClock.Elapsed)} elapsed");
+        statsLabel.Text = string.Join("  ·  ", parts);
     }
 
     void OpenCommandLine()

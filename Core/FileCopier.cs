@@ -20,6 +20,9 @@ public class FileCopier
     public long BytesDone { get; private set; }
     public event Action<long>? Progress;
 
+    /// <summary>The file about to be written (its full path on the stick).</summary>
+    public event Action<string>? FileStarted;
+
     /// <summary>Changes made to a file's contents on the way (used to update volume labels).</summary>
     public Func<string, byte[], byte[]?>? Patch { get; set; }
 
@@ -28,6 +31,7 @@ public class FileCopier
     {
         Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
         var info = new FileInfo(src);
+        FileStarted?.Invoke(dst);
 
         if (Patch != null && info.Length <= 1024 * 1024 && IsConfigFile(src))
         {
@@ -84,13 +88,15 @@ public class FileCopier
     /// written. Reads bypass Windows' memory cache, so the data really comes from the stick.
     /// Returns the files that don't match (empty = all good).
     /// </summary>
-    public static List<string> Verify(IEnumerable<WrittenFile> files, Action<long>? progress, Action<string>? log)
+    public static List<string> Verify(IEnumerable<WrittenFile> files, Action<long>? progress, Action<string>? log,
+                                      Action<string>? fileStarted = null)
     {
         var bad = new List<string>();
         long done = 0;
         bool warnedCache = false;
         foreach (var f in files)
         {
+            fileStarted?.Invoke(f.Path);
             try
             {
                 var (len, sha) = ReadBack(f.Path, b => { done += b; progress?.Invoke(done); }, ref warnedCache, log);

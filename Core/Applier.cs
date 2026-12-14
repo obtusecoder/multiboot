@@ -26,6 +26,15 @@ public class Applier
     public event Action<string>? Log;
     public event Action<int>? Progress;   // 0-100
 
+    /// <summary>What's happening now, for the status line (sent when it changes, and a few times a second while copying).</summary>
+    public event Action<ProgressInfo>? Status;
+
+    string activity = "";
+    string? detail;
+    bool measured;
+    long statusWork, statusTotal = 1, itemBase, itemTotal;
+    long lastStatusTicks;
+
     readonly StringBuilder logText = new();
     string step = "starting";
 
@@ -88,6 +97,7 @@ public class Applier
             if (plan.Fresh)
             {
                 Step("Erasing the USB drive (diskpart: clean, convert gpt)...");
+                SetActivity("Erasing the USB drive", false);
                 DiskService.WipeToGpt(disk);
 
                 // Plan around whatever Windows left on the erased drive (e.g. a reserved partition)
@@ -99,6 +109,7 @@ public class Applier
                 if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
 
                 Step("Creating the boot partition (MBUSB_BOOT)", show: false);
+                SetActivity("Creating the boot partition", false);
                 var boot = DiskService.CreateFat32(disk, space.BootOffset!.Value, StickPlan.BootPartitionMiB * Format.MiB, StickStore.BootLabel);
                 bootRoot = boot.Letter + @":\";
                 Step("Writing the boot files (shim, GRUB)", show: false);
@@ -107,10 +118,12 @@ public class Applier
             else
             {
                 Step("Opening the stick's boot partition", show: false);
+                SetActivity("Opening the stick", false);
                 bootRoot = DiskService.EnsureLetter(disk, plan.Opened!.BootPartition.Guid).Letter + @":\";
                 foreach (var r in plan.Removed)
                 {
                     Step($"Removing \"{r.MenuName}\" ({r.IsoFileName})");
+                    SetActivity($"Removing {r.MenuName}", false);
                     DiskService.RemovePartition(disk, r.PartitionGuid);
                 }
                 Step("Working out where the new partitions go", show: false);
@@ -143,23 +156,32 @@ public class Applier
                 usedLabels.Add(label);
 
                 Step($"[{i + 1}/{writes.Count}] \"{GrubConfig.CleanName(e.MenuName)}\" from {iso.FileName}");
+                string what = $"{i + 1} of {writes.Count}: {GrubConfig.CleanName(e.MenuName)}";
                 Say($"    SHA-256 {iso.Sha256}: {HashLine(iso)}");
 
                 Step($"Creating the partition for {iso.FileName} (label {label})", show: false);
+                SetActivity($"Preparing {what}", false, "Creating its partition");
                 PartInfo part = space.InPlace.Contains(e.Id)
                     ? DiskService.Reformat(disk, e.Existing!.PartitionGuid, label)
                     : DiskService.CreateFat32(disk, space.NewOffsets[e.Id], e.NeededBytes, label);
                 string target = part.Letter + @":\";
 
                 long baseWork = workDone;
-                var written = WriteIso(e, iso, target, label, b => Report(baseWork + b, totalWork));
+                itemBase = baseWork;
+                itemTotal = iso.OnStickBytes;
+                var written = WriteIso(e, iso, target, label, what, b => Report(baseWork + b, totalWork));
                 workDone += iso.OnStickBytes;
 
                 Step($"Checking what was written for {iso.FileName} (reading it back from the stick)", show: false);
                 Say("    Checking what was written...");
+                SetActivity($"Checking {what}", false, "Saving everything to the stick first");
                 DiskService.Flush(new[] { part.Letter });
                 long verifyBase = workDone;
-                var bad = FileCopier.Verify(written, b => Report(verifyBase + b, totalWork), Say);
+                itemBase = verifyBase;
+                itemTotal = written.Sum(w => w.Length);
+                SetActivity($"Checking {what} (reading it back from the stick)", true);
+                var bad = FileCopier.Verify(written, b => Report(verifyBase + b, totalWork), Say,
+                    f => SetDetail(Path.GetRelativePath(target, f)));
                 workDone += iso.OnStickBytes;
                 if (bad.Count > 0)
                     throw new InvalidOperationException(
@@ -189,9 +211,12 @@ public class Applier
 
             // ---- 3. Final menu and boot files
             Step("Writing the boot menu...");
+            SetActivity("Writing the boot menu", false);
             WriteBootFiles(bootRoot);
             SaveMenu(bootRoot, manifest, plan, done);
             Progress?.Invoke(100);
+            statusWork = statusTotal;
+            SetActivity("Done", false);
             Say("Done. Eject the USB drive safely before removing it.");
             ok = true;
         }
@@ -212,13 +237,42 @@ public class Applier
 
     int lastPercent = -1;
 
-    /// <summary>Tells the window the progress, but only when the percentage changes.</summary>
+    /// <summary>Tells the window the progress: the bar when the percentage changes, the status line a few times a second.</summary>
     void Report(long work, long total)
     {
+        statusWork = work;
+        statusTotal = total;
         int pct = (int)Math.Clamp(100.0 * work / total, 0, 99);
-        if (pct == lastPercent) return;
-        lastPercent = pct;
-        Progress?.Invoke(pct);
+        if (pct != lastPercent)
+        {
+            lastPercent = pct;
+            Progress?.Invoke(pct);
+        }
+        SendStatus(force: false);
+    }
+
+    /// <summary>A new activity, e.g. "Copying 2 of 4: Ubuntu". Measured = it moves data (speed makes sense).</summary>
+    void SetActivity(string what, bool isMeasured, string? newDetail = null)
+    {
+        activity = what;
+        measured = isMeasured;
+        detail = newDetail;
+        SendStatus(force: true);
+    }
+
+    void SetDetail(string? newDetail)
+    {
+        detail = newDetail;
+        SendStatus(force: false);
+    }
+
+    void SendStatus(bool force)
+    {
+        long now = Environment.TickCount64;
+        if (!force && now - lastStatusTicks < 250) return;   // at most 4 updates a second
+        lastStatusTicks = now;
+        long item = Math.Clamp(statusWork - itemBase, 0, Math.Max(itemTotal, 0));
+        Status?.Invoke(new ProgressInfo(activity, detail, measured, statusWork, statusTotal, item, itemTotal));
     }
 
     static void CheckSameDisk(UsbDisk disk)
@@ -237,10 +291,11 @@ public class Applier
         _ => "not checked (no expected hash given)",
     };
 
-    List<WrittenFile> WriteIso(PlanEntry e, IsoImage iso, string target, string label, Action<long> progress)
+    List<WrittenFile> WriteIso(PlanEntry e, IsoImage iso, string target, string label, string what, Action<long> progress)
     {
         var copier = new FileCopier();
         copier.Progress += progress;
+        copier.FileStarted += f => SetDetail(Path.GetRelativePath(target, f));
         int patched = 0;
         bool labelChanged = !string.IsNullOrEmpty(iso.VolumeLabel) && iso.VolumeLabel != label;
         if (labelChanged)
@@ -258,6 +313,7 @@ public class Applier
         }
 
         Step($"Mounting {iso.FileName}", show: false);
+        SetActivity($"Preparing {what}", false, "Opening the ISO");
         string src = IsoService.Mount(iso.Path);
         string? temp = null;
         try
@@ -265,6 +321,7 @@ public class Applier
             string wim = Path.Combine(src, @"sources\install.wim");
             string esd = Path.Combine(src, @"sources\install.esd");
             Step($"Copying the files of {iso.FileName} to the stick", show: false);
+            SetActivity($"Copying {what}", true);
             foreach (var file in new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories))
             {
                 // A Windows install image over 4 GB is handled below instead of copied
@@ -279,7 +336,8 @@ public class Applier
                 Step($"Splitting install.wim of {iso.FileName}", show: false);
                 temp = MakeTemp((long)(iso.WimBytes * 1.05) + Format.MiB * 1024);
                 Say($"    Splitting install.wim ({Format.Size(iso.WimBytes)}) into FAT32-sized parts...");
-                CopySplit(copier, wim, temp, target);
+                SetActivity($"Splitting the Windows image ({what})", false, "DISM is splitting install.wim into FAT32-sized parts");
+                CopySplit(copier, wim, temp, target, () => SetActivity($"Copying {what}", true));
             }
             else if (iso.NeedsEsdConvert)
             {
@@ -293,6 +351,8 @@ public class Applier
                 for (int n = 0; n < editions.Count; n++)
                 {
                     Say($"    Converting edition {n + 1} of {editions.Count}: {editions[n].Name}");
+                    SetActivity($"Converting the Windows image ({what})", false,
+                        $"Edition {n + 1} of {editions.Count}: {editions[n].Name}");
                     RunDism($"/Export-Image /SourceImageFile:\"{esd}\" /SourceIndex:{editions[n].Index} " +
                             $"/DestinationImageFile:\"{tempWim}\" /Compress:max");
                 }
@@ -300,10 +360,12 @@ public class Applier
                 if (wimBytes >= Format.Fat32MaxFile)
                 {
                     Say($"    Splitting the converted install.wim ({Format.Size(wimBytes)}) into FAT32-sized parts...");
-                    CopySplit(copier, tempWim, temp, target);
+                    SetActivity($"Splitting the Windows image ({what})", false, "DISM is splitting install.wim into FAT32-sized parts");
+                    CopySplit(copier, tempWim, temp, target, () => SetActivity($"Copying {what}", true));
                 }
                 else
                 {
+                    SetActivity($"Copying {what}", true);
                     copier.Copy(tempWim, Path.Combine(target, "sources", "install.wim"));
                 }
             }
@@ -341,13 +403,14 @@ public class Applier
     }
 
     /// <summary>Splits a .wim into install.swm, install2.swm, ... in temp, then copies them to the stick.</summary>
-    static void CopySplit(FileCopier copier, string wim, string temp, string target)
+    static void CopySplit(FileCopier copier, string wim, string temp, string target, Action beforeCopy)
     {
         string swmDir = Path.Combine(temp, "swm");
         Directory.CreateDirectory(swmDir);
         RunDism($"/Split-Image /ImageFile:\"{wim}\" /SWMFile:\"{Path.Combine(swmDir, "install.swm")}\" /FileSize:{SwmPartMiB}");
         // A converted .wim is no longer needed once split; free the space before copying
         if (wim.StartsWith(temp, StringComparison.OrdinalIgnoreCase)) File.Delete(wim);
+        beforeCopy();
         foreach (var part in Directory.GetFiles(swmDir, "install*.swm").OrderBy(p => p.Length).ThenBy(p => p))
             copier.Copy(part, Path.Combine(target, "sources", Path.GetFileName(part)));
     }
