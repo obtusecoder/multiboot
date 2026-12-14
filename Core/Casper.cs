@@ -32,32 +32,77 @@ public static class Casper
     /// Reads the first menu entry of an ISO's grub.cfg: kernel, initrd and kernel arguments.
     /// Null when it isn't a casper ISO or the entry is too unusual to copy safely.
     /// </summary>
-    public static CasperBoot? Parse(string grubCfg)
+    public static CasperBoot? Parse(string grubCfg) => ParseAll(grubCfg).FirstOrDefault().Boot;
+
+    /// <summary>The ISO's "safe graphics" start-up (the first other entry with nomodeset), if it has one.</summary>
+    public static CasperBoot? ParseSafe(string grubCfg)
     {
+        var all = ParseAll(grubCfg);
+        return all.Skip(1).Select(e => e.Boot).FirstOrDefault(b => b.Args.Split(' ').Contains("nomodeset")
+                                                                   && !all[0].Boot.Args.Split(' ').Contains("nomodeset"));
+    }
+
+    /// <summary>Every casper menu entry that can be copied safely, in order (title and start-up).</summary>
+    public static List<(string Title, CasperBoot Boot)> ParseAll(string grubCfg)
+    {
+        var result = new List<(string, CasperBoot)>();
         var lines = grubCfg.Replace("\r", "").Split('\n');
+        for (int start = 0; start < lines.Length; start++)
+        {
+            string head = lines[start].Trim();
+            if (!head.StartsWith("menuentry ", StringComparison.Ordinal)) continue;
+            var title = Regex.Match(head, "^menuentry\\s+[\"']([^\"']*)[\"']");
+            string? kernel = null, initrd = null, args = null;
+            int depth = 0, end = start;
+            for (int i = start; i < lines.Length; i++)
+            {
+                end = i;
+                string l = lines[i].Trim();
+                depth += l.Count(c => c == '{') - l.Count(c => c == '}');
+                var parts = l.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && (parts[0] == "linux" || parts[0] == "linuxefi") && kernel == null)
+                {
+                    kernel = parts[1];
+                    args = string.Join(' ', parts.Skip(2));
+                }
+                else if (parts.Length >= 2 && (parts[0] == "initrd" || parts[0] == "initrdefi") && initrd == null)
+                    initrd = string.Join(' ', parts.Skip(1));
+                if (depth <= 0 && i > start) break;
+                if (depth <= 0 && l.Contains('}')) break;
+            }
+            start = end;
+            if (kernel == null || initrd == null || args == null) continue;
+            if (!kernel.StartsWith("/casper/", StringComparison.Ordinal)) continue;
+            if (!Safe.IsMatch(kernel) || !Safe.IsMatch(initrd) || !Safe.IsMatch(args)) continue;
+            if (initrd.Split(' ').Any(p => !p.StartsWith('/'))) continue;
+            result.Add((title.Success ? title.Groups[1].Value : "", new CasperBoot(kernel, initrd, args)));
+        }
+        // The first entry has to be one of them, or the ISO's start-up can't be copied
+        return result.Count > 0 && FirstIsCasper(lines) ? result : new();
+    }
+
+    static bool FirstIsCasper(string[] lines)
+    {
         int start = Array.FindIndex(lines, l => l.TrimStart().StartsWith("menuentry ", StringComparison.Ordinal));
-        if (start < 0) return null;
-        string? kernel = null, initrd = null, args = null;
-        int depth = 0;
+        if (start < 0) return false;
         for (int i = start; i < lines.Length; i++)
         {
-            string l = lines[i].Trim();
-            depth += l.Count(c => c == '{') - l.Count(c => c == '}');
-            var parts = l.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && (parts[0] == "linux" || parts[0] == "linuxefi") && kernel == null)
-            {
-                kernel = parts[1];
-                args = string.Join(' ', parts.Skip(2));
-            }
-            else if (parts.Length >= 2 && (parts[0] == "initrd" || parts[0] == "initrdefi") && initrd == null)
-                initrd = string.Join(' ', parts.Skip(1));
-            if (depth <= 0 && i > start) break;
+            var parts = lines[i].Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && (parts[0] == "linux" || parts[0] == "linuxefi"))
+                return parts[1].StartsWith("/casper/", StringComparison.Ordinal) && Safe.IsMatch(string.Join(' ', parts.Skip(1)));
+            if (i > start && parts.Length > 0 && parts[0] == "menuentry") return false;
         }
-        if (kernel == null || initrd == null || args == null) return null;
-        if (!kernel.StartsWith("/casper/", StringComparison.Ordinal)) return null;
-        if (!Safe.IsMatch(kernel) || !Safe.IsMatch(initrd) || !Safe.IsMatch(args)) return null;
-        if (initrd.Split(' ').Any(p => !p.StartsWith('/'))) return null;
-        return new CasperBoot(kernel, initrd, args);
+        return false;
+    }
+
+    /// <summary>The kernel arguments with "nopersistent" (a fresh start that never uses or makes saved files).</summary>
+    public static string FreshArgs(string args)
+    {
+        var words = args.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(w => w != "nopersistent" && w != "persistent").ToList();
+        int dash = words.IndexOf("---");
+        words.Insert(dash < 0 ? words.Count : dash, "nopersistent");
+        return string.Join(' ', words);
     }
 
     /// <summary>The kernel arguments with "persistent" added (before "---", which marks arguments copied to an installed system).</summary>

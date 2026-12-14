@@ -31,4 +31,13 @@ public static class LogFiles
         }
         return null;
     }
+
+    /// <summary>The newest log this app saved (next to the .exe or in the fallback folder), or null.</summary>
+    public static string? Latest()
+    {
+        var dirs = new[] { ExeFolder, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MultiBootUSB", "logs") };
+        return dirs.Where(Directory.Exists)
+            .SelectMany(d => { try { return Directory.GetFiles(d, "MultiBootUSB_*.log"); } catch { return Array.Empty<string>(); } })
+            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+    }
 }

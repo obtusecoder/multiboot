@@ -14,6 +14,13 @@ public class MainForm : Form
     readonly Button freshButton = new() { Text = "Erase and start again", AutoSize = true, Visible = false };
     readonly Button bootMenuButton = new() { Text = "Update boot menu", AutoSize = true, Visible = false };
     readonly ToolTip tips = new();
+    readonly Button copyButton = new() { Text = "Copy to another stick...", AutoSize = true, Visible = false };
+    readonly Button reportButton = new() { Text = "Report", AutoSize = true, Visible = false };
+    readonly Button newerButton = new() { Text = "Newer ISOs...", AutoSize = true, Visible = false };
+    readonly Button capacityButton = new() { Text = "Test drive...", AutoSize = true };
+    readonly Button folderButton = new() { Text = "Folder...", AutoSize = true };
+    List<NewerIso> newer = new();
+    int newerCheckFor = -1;   // disk number the newer-ISO check ran for
 
     // --- entries
     readonly ListView list = new()
@@ -107,6 +114,7 @@ public class MainForm : Form
         help.DropDownItems.Add("Check for updates now", null, async (_, _) => await CheckForUpdates(manual: true));
         help.DropDownItems.Add(autoCheckItem);
         help.DropDownItems.Add("What's new", null, (_, _) => ShowWhatsNew(Changelog.Load(), "What's new"));
+        help.DropDownItems.Add("Copy diagnostics", null, (_, _) => CopyDiagnostics());
         help.DropDownItems.Add(new ToolStripSeparator());
         help.DropDownItems.Add("Releases page", null, (_, _) => OpenUrl(UpdateService.ReleasesPage));
         menu.Items.Add(help);
@@ -129,7 +137,12 @@ public class MainForm : Form
         Row(diskRow);
 
         var modeRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
-        modeRow.Controls.AddRange(new Control[] { modeLabel, checkButton, bootMenuButton, freshButton });
+        modeRow.Controls.AddRange(new Control[] { modeLabel, checkButton, bootMenuButton, newerButton, copyButton, reportButton, freshButton, capacityButton });
+        tips.SetToolTip(copyButton, "Makes another USB drive an exact copy of this stick (ISOs, menu, tools files, saved files).");
+        tips.SetToolTip(reportButton, "A printable page of what's on the stick: ISOs, versions, checksums, sizes, last check.");
+        tips.SetToolTip(newerButton, "Newer releases of Ubuntu, Mint, Fedora or Debian ISOs on this stick.");
+        tips.SetToolTip(capacityButton, "Checks the drive really holds its size (fake drives don't). ERASES the drive.");
+        tips.SetToolTip(folderButton, "Put the selected ISO in a folder of the boot menu (e.g. Windows, Client tools).");
         tips.SetToolTip(setupButton, "Automatic setup and drivers for a Windows installer you're adding or replacing.\nTo change them for one already on the stick, Replace it with the same ISO.");
         tips.SetToolTip(checkButton, "Reads everything on the stick back and compares it with what was written,\nto catch a failing USB drive before you need it.");
         tips.SetToolTip(bootMenuButton, "Rewrites only the stick's boot menu and boot files with this version's.\nNo ISO is touched; takes a few seconds.");
@@ -138,7 +151,7 @@ public class MainForm : Form
         Row(list, SizeType.Percent, 55);
 
         var editRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton, editionsButton, setupButton, persistButton });
+        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton, editionsButton, setupButton, persistButton, folderButton });
         tips.SetToolTip(persistButton, "Ubuntu-type ISOs: keep your files, settings and apps between starts,\nwith a separate fresh entry for installing.");
         Row(editRow);
 
@@ -201,6 +214,11 @@ public class MainForm : Form
         editionsButton.Click += (_, _) => ChooseEditions();
         setupButton.Click += (_, _) => ChooseSetup();
         persistButton.Click += (_, _) => ChoosePersist();
+        folderButton.Click += (_, _) => ChooseFolder();
+        copyButton.Click += (_, _) => CopyStick();
+        reportButton.Click += (_, _) => SaveReport();
+        newerButton.Click += (_, _) => ShowNewer();
+        capacityButton.Click += (_, _) => TestCapacity();
         cancelButton.Click += (_, _) => CancelBuild();
         list.SelectedIndexChanged += (_, _) => UpdateButtons();
         list.BeforeLabelEdit += (_, e) => e.CancelEdit = busy;
@@ -340,6 +358,14 @@ public class MainForm : Form
             Log(stick != null
                 ? $"{disk}: MultiBoot stick with {stick.Manifest.Entries.Count} ISO(s)."
                 : $"{disk}: not a MultiBoot stick yet.");
+            if (stick != null)
+            {
+                newer = new();
+                newerCheckFor = -1;
+                _ = CheckNewer(disk, stick);
+                if (RegistryStore.LoadResume(stick.Manifest.StickId) is { Count: > 0 } resume)
+                    resumeOffer = resume;
+            }
             var foreign = plan.ForeignPartitions;
             if (foreign.Count > 0)
             {
@@ -364,6 +390,67 @@ public class MainForm : Form
             SetBusy(false);
             RefreshAll();
         }
+        if (resumeOffer is { } items && plan is { Opened: not null } rp)
+        {
+            resumeOffer = null;
+            string names = string.Join("\n", items.OrderBy(i => i.Position).Select(i => "  " + i.MenuName));
+            if (MessageBox.Show(this,
+                    $"The last build of this stick didn't finish. Not written yet:\n\n{names}\n\n" +
+                    "Continue it? They're checked again with the same choices (editions, setup, saved files, folder); then click Apply changes.",
+                    "Continue the last build?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                await ResumeBuild(items);
+            RegistryStore.ClearResume(rp.Opened.Manifest.StickId);
+        }
+    }
+
+    List<ResumeItem>? resumeOffer;
+
+    async Task ResumeBuild(List<ResumeItem> items)
+    {
+        if (plan == null) return;
+        SetBusy(true);
+        try
+        {
+            foreach (var item in items.OrderBy(i => i.Position))
+            {
+                if (!File.Exists(item.IsoPath)) { Log($"{item.MenuName}: {item.IsoPath} isn't there any more; skipped."); continue; }
+                var iso = await LoadIso(item.IsoPath);
+                if (iso == null) continue;
+                if (item.ExpectedSha256 != null) { iso.ExpectedSha256 = item.ExpectedSha256; iso.ExpectedSource = item.ExpectedSource; }
+                if (iso.Editions.Count > 0 && item.KeepEditions.Count > 0) iso.KeepEditions = item.KeepEditions.Where(k => iso.Editions.Any(x => x.Index == k)).ToHashSet();
+                if (iso.IsWindows) iso.Setup = item.Setup.Clone();
+                PlanEntry e;
+                if (item.ReplacesId != null && plan.Entries.FirstOrDefault(x => x.Id == item.ReplacesId && x.Existing != null) is PlanEntry old)
+                {
+                    plan.Replace(old, iso);
+                    e = old;
+                }
+                else
+                {
+                    e = plan.Add(iso);
+                    plan.Move(e, Math.Clamp(item.Position, 0, plan.Entries.Count - 1) - plan.Entries.IndexOf(e));
+                }
+                e.MenuName = item.MenuName;
+                e.Folder = item.Folder;
+                if (e.CanPersist) e.PersistBytes = item.PersistBytes;
+                RefreshAll(e);
+            }
+            Log("Ready to continue: click Apply changes.");
+        }
+        finally { SetBusy(false); RefreshAll(); }
+    }
+
+    async Task CheckNewer(UsbDisk disk, StickStore.OpenStick stick)
+    {
+        var found = new List<NewerIso>();
+        foreach (var e in stick.Manifest.Entries)
+            try { if (await OnlineService.FindNewer(e.Id, e.MenuName, e.IsoFileName) is { } n) found.Add(n); }
+            catch { /* offline or the site changed: no result */ }
+        if (IsDisposed || plan?.Disk.Number != disk.Number) return;
+        newer = found;
+        newerCheckFor = disk.Number;
+        foreach (var n in found) Log($"Newer version out: {n.MenuName} {n.NewVersion} (the stick has {n.CurrentVersion}). Use Newer ISOs... to download it.");
+        UpdateButtons();
     }
 
     void StartFresh()
@@ -556,6 +643,15 @@ public class MainForm : Form
                     throw new InvalidOperationException("it's stored on the USB drive being written to. Copy it to this PC first.");
                 return IsoService.Analyse(path, Log);
             });
+            if (iso.ExpectedSha256 == null && OnlineService.Identify(iso.FileName) != null)
+            {
+                Log("    Looking up the published SHA-256 on the official download site...");
+                if (await OnlineService.LookupChecksum(iso.FileName) is { } found)
+                {
+                    iso.ExpectedSha256 = found.Hash;
+                    iso.ExpectedSource = found.Source;
+                }
+            }
             Log($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" + (iso.NeedsWimSplit ? " (install.wim will be split for FAT32)" : "")
                 + (iso.NeedsEsdConvert ? " (install.esd will be converted to .wim and split for FAT32; this adds 10-30 minutes to the build)" : ""));
             switch (iso.HashStatus)
@@ -618,7 +714,8 @@ public class MainForm : Form
                     {
                         e.MenuName,
                         string.Join(" · ", new[] { e.StatusText, e.NewIso?.EditionsText ?? "",
-                            e.NewIso is { IsWindows: true } wi ? wi.Setup.Summary : e.Existing?.SetupSummary ?? "", e.PersistText }.Where(x => x.Length > 0)),
+                            e.NewIso is { IsWindows: true } wi ? wi.Setup.Summary : e.Existing?.SetupSummary ?? "", e.PersistText,
+                            string.IsNullOrWhiteSpace(e.Folder) ? "" : "in " + GrubConfig.CleanName(e.Folder) }.Where(x => x.Length > 0)),
                         e.HashText, e.SizeText,
                         e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {e.NewIso!.Path}" : e.FileText,
                     }) { Tag = e };
@@ -648,7 +745,7 @@ public class MainForm : Form
             }
             else
             {
-                modeLabel.Text = "MultiBoot stick: only the ISOs you add, replace or remove are written.";
+                modeLabel.Text = "MultiBoot stick: " + StickReport.Summary(plan.Disk, plan.Opened!) + ". Only what you change is written.";
                 modeLabel.ForeColor = Color.DarkGreen;
             }
         }
@@ -679,6 +776,13 @@ public class MainForm : Form
         // Applying changes updates the boot menu too, so this is for sticks with nothing else to change
         bootMenuButton.Visible = plan is { Fresh: false };
         checkButton.Visible = plan is { Fresh: false };
+        copyButton.Visible = reportButton.Visible = plan is { Fresh: false };
+        copyButton.Enabled = reportButton.Enabled = !busy && plan is { Fresh: false, HasChanges: false };
+        newerButton.Visible = plan is { Fresh: false } && newer.Count > 0;
+        newerButton.Text = $"Newer ISOs ({newer.Count})...";
+        newerButton.Enabled = !busy;
+        capacityButton.Enabled = !busy && plan != null;
+        folderButton.Enabled = have && e != null;
         checkButton.Enabled = !busy && plan is { Fresh: false, HasChanges: false };
         bootMenuButton.Enabled = !busy && plan is { Fresh: false, HasChanges: false };
 
@@ -815,10 +919,220 @@ public class MainForm : Form
             applyButton.Visible = true;
             activityLabel.Text = finished ? "Finished" : wasCancelled ? "Cancelled" : $"Stopped: {lastStatus?.Activity}";
             statsLabel.Text = $"{(finished ? "Took" : "After")} {SpeedMeter.Clock(buildClock.Elapsed)}";
+            if (applier.StickId is string sid)
+            {
+                if (finished) RegistryStore.ClearResume(sid);
+                else
+                {
+                    // Remember what's left, so opening the stick again offers to carry on
+                    try
+                    {
+                        var now = await Task.Run(() => StickStore.TryOpen(thePlan.Disk.Number));
+                        RegistryStore.SaveResume(sid, RegistryStore.Pending(thePlan, now?.Manifest));
+                    }
+                    catch { /* nothing to resume then */ }
+                }
+            }
             SetBusy(false);
             if (closeWhenStopped) BeginInvoke(new Action(Close));
             else OpenSelectedDisk();   // show what's on the stick now
         }
+    }
+
+    // ================================================================= other jobs
+
+    /// <summary>Runs a long job with the progress bar, status lines and a Stop button (no confirmation needed to stop).</summary>
+    async Task<bool> RunJob(string stopText, Func<CancellationToken, Task> job)
+    {
+        cancelSource = new CancellationTokenSource();
+        var token = cancelSource.Token;
+        checkingStick = true;
+        cancelButton.Text = stopText;
+        cancelButton.Enabled = true;
+        cancelButton.Visible = true;
+        applyButton.Visible = false;
+        lastStatus = null;
+        speed.Reset();
+        buildClock.Restart();
+        activityClock.Restart();
+        statusTimer.Start();
+        SetBusy(true);
+        try
+        {
+            await job(token);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            Log("Stopped.");
+            return false;
+        }
+        finally
+        {
+            statusTimer.Stop();
+            buildClock.Stop();
+            checkingStick = false;
+            cancelSource?.Dispose();
+            cancelSource = null;
+            cancelButton.Visible = false;
+            applyButton.Visible = true;
+            statsLabel.Text = $"Took {SpeedMeter.Clock(buildClock.Elapsed)}";
+            SetBusy(false);
+            if (closeWhenStopped) BeginInvoke(new Action(Close));
+        }
+    }
+
+    void ChooseFolder()
+    {
+        if (plan == null || busy || Selected is not PlanEntry e) return;
+        var existing = plan.Entries.Select(x => GrubConfig.CleanName(x.Folder)).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        string? name = TextPrompt.Show(this, "Boot menu folder",
+            $"Folder for \"{e.MenuName}\" in the boot menu. Leave empty to keep it at the top level." +
+            (existing.Count > 0 ? $"\n\nFolders so far: {string.Join(", ", existing)}" : ""), e.Folder);
+        if (name == null) return;
+        name = GrubConfig.CleanName(name);
+        // Same spelling as an existing folder, so they don't end up as two
+        e.Folder = existing.FirstOrDefault(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? (name.Length > 40 ? name[..40] : name);
+        Log(e.Folder.Length > 0 ? $"{e.MenuName}: in folder \"{e.Folder}\"." : $"{e.MenuName}: top level of the menu.");
+        RefreshAll(e);
+    }
+
+    async void SaveReport()
+    {
+        if (plan is not { Fresh: false, Opened: not null } p) return;
+        string html = StickReport.Html(p.Disk, p.Opened);
+        string? path = await Task.Run(() => LogFiles.Save($"MultiBootUSB_Report_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.html", html));
+        if (path == null) { Log("The report couldn't be saved."); return; }
+        Log($"Report saved: {path}");
+        try { Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true }); } catch { /* no browser */ }
+    }
+
+    async void CopyDiagnostics()
+    {
+        var disk = plan?.Disk;
+        var stick = plan?.Opened;
+        string text = await Task.Run(() => StickReport.Diagnostics(disk, stick, LogFiles.Latest()));
+        try
+        {
+            Clipboard.SetText(text);
+            Log("Diagnostics copied: paste them where you need them (they include the last log).");
+        }
+        catch (Exception ex) { Log("Couldn't copy to the clipboard: " + ex.Message); }
+    }
+
+    async void TestCapacity()
+    {
+        if (plan == null || busy) return;
+        var disk = plan.Disk;
+        if (MessageBox.Show(this,
+                $"Test this drive?\n\n  {disk}\n\nEVERYTHING on it is ERASED. The whole drive is written and read back to check it really " +
+                "holds its size (fake drives don't) and every part works. It can take an hour or more on a large or slow drive. " +
+                "Afterwards the drive is empty, ready for Build USB.",
+                "Test drive?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        var test = new CapacityTest();
+        test.Log += Log;
+        test.Progress += (phase, done, total) => Ui(() =>
+        {
+            progress.Value = (int)Math.Clamp((phase == "Writing" ? 0 : 50) + 50.0 * done / Math.Max(1, total), 0, 100);
+            ShowStatus(new ProgressInfo($"{phase} the test data", $"{Format.Size(done)} of {Format.Size(total)}", true, done, total, done, total));
+        });
+        CapacityTest.Result? result = null;
+        bool ran = await RunJob("Stop test", token => Task.Run(() => result = test.Run(disk, token), token));
+        activityLabel.Text = ran ? "Test finished" : "Test stopped";
+        if (result != null)
+            MessageBox.Show(this, result.Summary, "Drive test", MessageBoxButtons.OK, result.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+        else if (!ran) MessageBox.Show(this, "The test was stopped. The drive has been erased.", "Drive test", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        OpenSelectedDisk();
+    }
+
+    async void CopyStick()
+    {
+        if (plan is not { Fresh: false, Opened: not null } p || busy) return;
+        var disks = (await Task.Run(DiskService.ListUsbDisks)).Where(d => d.Number != p.Disk.Number).ToList();
+        if (disks.Count == 0)
+        {
+            MessageBox.Show(this, "Plug in the USB drive to copy to, then try again.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dlg = new CopyDialog(p.Opened, disks);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Target is not UsbDisk target) return;
+        if (MessageBox.Show(this, $"EVERYTHING on this drive will be erased:\n\n  {target}\n\nThen it becomes a copy of the stick. Continue?",
+                "Copy stick?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        var applier = new Applier();
+        applier.Log += Log;
+        applier.Progress += pct => Ui(() => progress.Value = Math.Clamp(pct, 0, 100));
+        applier.Status += info => Ui(() => ShowStatus(info));
+        var leaveOut = dlg.LeaveOut;
+        try
+        {
+            bool done = await RunJob("Stop copying", token => Task.Run(() => applier.CloneStick(p.Disk, p.Opened, target, leaveOut, token), token));
+            activityLabel.Text = done ? "Copy finished" : "Copy stopped";
+            if (done) MessageBox.Show(this, $"{target} is now a copy of the stick.\n\nEject both drives safely before removing them.", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            activityLabel.Text = "Copy failed";
+            MessageBox.Show(this, "The copy didn't finish:\n\n" + ex.Message + (applier.LogFilePath != null ? $"\n\nLog: {applier.LogFilePath}" : ""),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    async void ShowNewer()
+    {
+        if (plan == null || busy || newer.Count == 0) return;
+        using var dlg = new NewerDialog(newer);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Chosen is not NewerIso n) return;
+        var entry = plan.Entries.FirstOrDefault(x => x.Id == n.EntryId && x.Existing != null);
+        if (entry == null) return;
+        using var folder = new FolderBrowserDialog { Description = "Where to save the downloaded ISO (on this PC, not the stick)", UseDescriptionForTitle = true,
+            InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") };
+        if (folder.ShowDialog(this) != DialogResult.OK) return;
+        string dest = Path.Combine(folder.SelectedPath, n.FileName);
+        if (DiskService.DiskOf(dest, await Task.Run(DiskService.DiskNumbersByLetter)) == plan.Disk.Number)
+        {
+            MessageBox.Show(this, "Save it on this PC, not on the stick being changed.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (!File.Exists(dest))
+        {
+            Log($"Downloading {n.DownloadUrl}");
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                bool done = await RunJob("Stop download", token => OnlineService.Download(n.DownloadUrl, dest, (got, total) => Ui(() =>
+                {
+                    if (total > 0) progress.Value = (int)Math.Clamp(100.0 * got / total, 0, 100);
+                    ShowStatus(new ProgressInfo($"Downloading {n.FileName}", n.DownloadUrl, true, got, Math.Max(total, got), got, Math.Max(total, got)));
+                }), token));
+                activityLabel.Text = done ? "Download finished" : "Download stopped";
+                if (!done) return;
+            }
+            catch (Exception ex)
+            {
+                activityLabel.Text = "Download failed";
+                MessageBox.Show(this, "The download didn't finish:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+        }
+        SetBusy(true);
+        try
+        {
+            var iso = await LoadIso(dest);
+            if (iso == null) return;
+            if (iso.HashStatus == HashStatus.Mismatch)
+            {
+                MessageBox.Show(this, "The download doesn't match its published SHA-256, so it wasn't used. Delete it and try again.", Text,
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            plan.Replace(entry, iso);
+            newer.Remove(n);
+            Log($"{entry.MenuName}: will be replaced with {iso.FileName}. Click Apply changes.");
+        }
+        finally { SetBusy(false); RefreshAll(entry); }
     }
 
     /// <summary>Updates the two status lines under the progress bar.</summary>

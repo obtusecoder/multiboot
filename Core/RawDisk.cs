@@ -22,7 +22,7 @@ public static class RawDisk
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr inBuf, uint inSize, IntPtr outBuf, uint outSize, out uint returned, IntPtr overlapped);
 
-    static SafeFileHandle Open(string path)
+    public static SafeFileHandle Open(string path)
     {
         var h = CreateFileW(path, GenericRead | GenericWrite, ShareReadWrite, IntPtr.Zero, OpenExisting, NoBuffering | WriteThrough, IntPtr.Zero);
         if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), $"Couldn't open {path}");

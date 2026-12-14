@@ -54,6 +54,17 @@ public class WindowsSetupOptions
     /// <summary>Folders of drivers (.inf) added to Setup, e.g. Intel RST/VMD storage drivers.</summary>
     public List<string> DriverFolders { get; set; } = new();
 
+    /// <summary>
+    /// Optional: a folder copied into the installed Windows (C:\MultiBootUSB\PostInstall) and a file in it
+    /// run at the first sign-in (.cmd, .bat, .ps1, .exe or .msi). Needs automatic setup.
+    /// </summary>
+    public string PostInstallFolder { get; set; } = "";
+    public string PostInstallRun { get; set; } = "";
+    public bool HasPostInstall => Enabled && PostInstallFolder.Length > 0 && PostInstallRun.Length > 0;
+
+    /// <summary>Where the post-install folder ends up on the installed PC.</summary>
+    public const string PostInstallTarget = @"MultiBootUSB\PostInstall";
+
     public bool ChangesBootImage => Enabled || DriverFolders.Count > 0;
 
     public WindowsSetupOptions Clone() => new()
@@ -61,7 +72,7 @@ public class WindowsSetupOptions
         Enabled = Enabled, LocalAccount = LocalAccount, AccountName = AccountName, SkipHardwareChecks = SkipHardwareChecks,
         UkRegion = UkRegion, SkipPrivacy = SkipPrivacy, SkipWifi = SkipWifi, NoAutoBitLocker = NoAutoBitLocker,
         ComputerName = ComputerName, Organization = Organization, Edition = Edition, ProductKey = ProductKey,
-        DriverFolders = DriverFolders.ToList(),
+        DriverFolders = DriverFolders.ToList(), PostInstallFolder = PostInstallFolder, PostInstallRun = PostInstallRun,
     };
 
     /// <summary>Short description for the list and logs.</summary>
@@ -72,6 +83,7 @@ public class WindowsSetupOptions
             var parts = new List<string>();
             if (Enabled) parts.Add("automatic setup");
             if (DriverFolders.Count > 0) parts.Add(DriverFolders.Count == 1 ? "1 driver folder" : $"{DriverFolders.Count} driver folders");
+            if (HasPostInstall) parts.Add("runs " + PostInstallRun);
             return string.Join(", ", parts);
         }
     }
@@ -80,7 +92,19 @@ public class WindowsSetupOptions
     public List<string> Validate()
     {
         var p = new List<string>();
-        if (!Enabled) return p;
+        if (!Enabled)
+        {
+            if (PostInstallFolder.Length > 0) p.Add("Running your own files after install needs automatic setup turned on.");
+            return p;
+        }
+        if (PostInstallFolder.Length > 0 || PostInstallRun.Length > 0)
+        {
+            if (!Directory.Exists(PostInstallFolder)) p.Add($"The post-install folder wasn't found: {PostInstallFolder}");
+            else if (PostInstallRun.Length == 0 || !File.Exists(Path.Combine(PostInstallFolder, PostInstallRun)))
+                p.Add("Choose the file to run from the post-install folder.");
+            else if (!new[] { ".cmd", ".bat", ".ps1", ".exe", ".msi" }.Contains(Path.GetExtension(PostInstallRun).ToLowerInvariant()))
+                p.Add("The file to run after install must be a .cmd, .bat, .ps1, .exe or .msi.");
+        }
         if (AccountName.Length > 20 || AccountName.IndexOfAny("\"/\\[]:;|=,+*?<>@".ToCharArray()) >= 0)
             p.Add("The account name can be up to 20 characters and can't contain \" / \\ [ ] : ; | = , + * ? < > @");
         if (ComputerName.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(ComputerName, "^[A-Za-z0-9-]{1,15}$"))
@@ -198,6 +222,26 @@ public static class UnattendBuilder
         if (o.AccountName.Length > 0) sb.Append("        <HideLocalAccountScreen>true</HideLocalAccountScreen>\n");
         sb.Append("      </OOBE>\n");
         if (o.UkRegion) sb.Append("      <TimeZone>GMT Standard Time</TimeZone>\n");
+        var logon = new List<(string Cmd, string What)>();
+        if (o.HasPostInstall)
+        {
+            string dir = @"%SystemDrive%\" + WindowsSetupOptions.PostInstallTarget;
+            string file = dir + "\\" + o.PostInstallRun;
+            string run = Path.GetExtension(o.PostInstallRun).ToLowerInvariant() switch
+            {
+                ".ps1" => $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{file}\"",
+                ".msi" => $"msiexec.exe /i \"{file}\" /qb",
+                ".exe" => $"\"{file}\"",
+                _ => $"call \"{file}\"",
+            };
+            // Its output goes to run.log next to it, to look at if something didn't install
+            logon.Add(($"cmd.exe /c \"cd /d \"{dir}\" && {run} > \"{dir}\\run.log\" 2>&1\"", "Your own post-install files"));
+        }
+        if (o.AccountName.Length > 0)
+        {
+            logon.Add(($"net user \"{o.AccountName}\" /logonpasswordchg:yes", "Ask for a new password at the next sign-in"));
+            logon.Add(("shutdown /l /f", "Sign out so the new password is set now"));
+        }
         if (o.AccountName.Length > 0)
         {
             // Created with an empty password; the first sign-in signs straight out again and Windows
@@ -212,17 +256,19 @@ public static class UnattendBuilder
             sb.Append("          </LocalAccount>\n");
             sb.Append("        </LocalAccounts>\n");
             sb.Append("      </UserAccounts>\n");
+        }
+        if (logon.Count > 0)
+        {
+            // Run at the first sign-in, in this order: your own files first, then the password step (which signs out)
             sb.Append("      <FirstLogonCommands>\n");
-            sb.Append("        <SynchronousCommand wcm:action=\"add\">\n");
-            sb.Append("          <Order>1</Order>\n");
-            sb.Append($"          <CommandLine>net user \"{X(o.AccountName)}\" /logonpasswordchg:yes</CommandLine>\n");
-            sb.Append("          <Description>Ask for a new password at the next sign-in</Description>\n");
-            sb.Append("        </SynchronousCommand>\n");
-            sb.Append("        <SynchronousCommand wcm:action=\"add\">\n");
-            sb.Append("          <Order>2</Order>\n");
-            sb.Append("          <CommandLine>shutdown /l /f</CommandLine>\n");
-            sb.Append("          <Description>Sign out so the new password is set now</Description>\n");
-            sb.Append("        </SynchronousCommand>\n");
+            for (int i = 0; i < logon.Count; i++)
+            {
+                sb.Append("        <SynchronousCommand wcm:action=\"add\">\n");
+                sb.Append($"          <Order>{i + 1}</Order>\n");
+                sb.Append($"          <CommandLine>{X(logon[i].Cmd)}</CommandLine>\n");
+                sb.Append($"          <Description>{X(logon[i].What)}</Description>\n");
+                sb.Append("        </SynchronousCommand>\n");
+            }
             sb.Append("      </FirstLogonCommands>\n");
         }
         sb.Append("    </component>\n");

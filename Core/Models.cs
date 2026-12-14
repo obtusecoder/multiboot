@@ -91,10 +91,28 @@ public class IsoImage
         return pick.Count > 0 ? pick : editions.Select(e => e.Index).ToHashSet();
     }
 
-    /// <summary>Space the ISO's files will take on the stick.</summary>
-    public long OnStickBytes => NeedsEsdConvert
+    /// <summary>Space the ISO's files will take on the stick (plus any post-install files).</summary>
+    public long OnStickBytes => (NeedsEsdConvert
         ? ContentBytes - EsdBytes + (long)(EsdBytes * EsdToWimGrowth)
-        : ContentBytes;
+        : ContentBytes) + PostInstallBytes;
+
+    string? postFolder;
+    long postBytes;
+    /// <summary>Size of the Windows post-install folder (worked out once per folder).</summary>
+    public long PostInstallBytes
+    {
+        get
+        {
+            if (!IsWindows || !Setup.HasPostInstall) return 0;
+            if (postFolder != Setup.PostInstallFolder)
+            {
+                postFolder = Setup.PostInstallFolder;
+                try { postBytes = new DirectoryInfo(postFolder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length); }
+                catch { postBytes = 0; }
+            }
+            return postBytes;
+        }
+    }
 
     /// <summary>SHA-256 of the ISO file itself, worked out when it was added.</summary>
     public string Sha256 { get; set; } = "";
@@ -110,6 +128,8 @@ public class IsoImage
 
     /// <summary>Ubuntu-type live system (casper) whose start-up can be copied into the menu; null otherwise.</summary>
     public CasperBoot? Casper { get; set; }
+    /// <summary>The ISO's "safe graphics" start-up (nomodeset), if it has one.</summary>
+    public CasperBoot? CasperSafe { get; set; }
 
     public string TypeText => IsWindows ? "Windows" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
 }
@@ -136,6 +156,10 @@ public class StickManifest
     public string MenuTitle { get; set; } = DefaultMenuTitle;
     public const string DefaultMenuTitle = "MultiBoot USB";
     public string? DefaultEntryId { get; set; }
+
+    /// <summary>When Check stick last ran on the whole stick, and whether everything matched.</summary>
+    public DateTime? LastCheckUtc { get; set; }
+    public bool? LastCheckOk { get; set; }
 
     /// <summary>In boot menu order.</summary>
     public List<StickEntry> Entries { get; set; } = new();
@@ -170,6 +194,22 @@ public class StickEntry
     /// Null/false on entries written before 0.4.3: checked when the stick is next changed or its menu updated.
     /// </summary>
     public bool? CasperChecked { get; set; }
+
+    /// <summary>The ISO's "safe graphics" start-up, if it has one (shown as an extra line).</summary>
+    public CasperBoot? CasperSafe { get; set; }
+    /// <summary>
+    /// How far its Ubuntu settings have been read: 0 = not yet (before 0.4.3), 1 = main start-up (0.4.3),
+    /// 2 = also safe graphics (0.5.0). Entries below 2 are read again when the stick is next changed.
+    /// </summary>
+    public int CasperLevel { get; set; }
+    public const int CurrentCasperLevel = 2;
+
+    /// <summary>Boot menu folder this entry is in ("" = top level).</summary>
+    public string Folder { get; set; } = "";
+
+    /// <summary>Last Check stick of this entry: when, and whether everything matched (null = never checked).</summary>
+    public DateTime? LastCheckUtc { get; set; }
+    public bool? LastCheckOk { get; set; }
 
     /// <summary>Ubuntu's saved-files partition (ext4, label "writable"), if this entry has one.</summary>
     public string? PersistPartitionGuid { get; set; }

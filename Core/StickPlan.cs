@@ -6,6 +6,9 @@ public class PlanEntry
     public string Id { get; set; } = "";
     public string MenuName { get; set; } = "";
 
+    /// <summary>Boot menu folder ("" = top level).</summary>
+    public string Folder { get; set; } = "";
+
     /// <summary>What's on the stick now (null for a new ISO).</summary>
     public StickEntry? Existing { get; set; }
 
@@ -130,7 +133,7 @@ public class StickPlan
             // A saved-files partition that has gone missing counts as none (its record is cleared on the next change)
             bool hasPersist = e.PersistPartitionGuid != null &&
                               stick.Partitions.Any(p => p.Guid.Equals(e.PersistPartitionGuid, StringComparison.OrdinalIgnoreCase));
-            plan.Entries.Add(new PlanEntry { Id = e.Id, MenuName = e.MenuName, Existing = e, PersistBytes = hasPersist ? e.PersistBytes : 0 });
+            plan.Entries.Add(new PlanEntry { Id = e.Id, MenuName = e.MenuName, Folder = e.Folder ?? "", Existing = e, PersistBytes = hasPersist ? e.PersistBytes : 0 });
         }
         plan.TimeoutSeconds = stick.Manifest.TimeoutSeconds;
         plan.MenuTitle = string.IsNullOrWhiteSpace(stick.Manifest.MenuTitle) ? StickManifest.DefaultMenuTitle : stick.Manifest.MenuTitle;
@@ -196,6 +199,7 @@ public class StickPlan
             if (Removed.Count > 0 || Entries.Any(e => e.NeedsWrite)) return true;
             if (!Entries.Select(e => e.Id).SequenceEqual(m.Entries.Select(e => e.Id))) return true;
             if (Entries.Any(e => e.MenuName != e.Existing!.MenuName)) return true;
+            if (Entries.Any(e => GrubConfig.CleanName(e.Folder) != GrubConfig.CleanName(e.Existing!.Folder))) return true;
             if (GrubConfig.CleanTitle(MenuTitle) != GrubConfig.CleanTitle(m.MenuTitle)) return true;
             if (ToolsChanged) return true;
             if (Entries.Any(e => e.PersistChanged)) return true;

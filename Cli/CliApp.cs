@@ -41,6 +41,7 @@ public static class CliApp
       --computer-name <name>      Windows: computer name
       --edition <home|pro>        Windows: install this edition without asking
       --drivers <folder>          Windows: add the drivers in this folder to Setup (repeatable)
+      --folder ""<name>""           boot menu folder for it (e.g. ""Windows"", ""Client tools"")
       --persist <GB|none>         Ubuntu-type ISOs: keep files between starts, in a partition of this
                                   size (1 GB or more). The menu then has ""keeps your files"" and
                                   ""fresh (to install)"" lines. Only one entry can keep files.
@@ -52,6 +53,7 @@ public static class CliApp
       --default <position>        entry that starts by default
       --timeout <seconds|off>     countdown before the default starts (off = wait)
       --title ""<text>""            title at the top of the boot menu
+      --set-folder <entry> ""<name>""  put an entry in a boot menu folder ("""" = none)
       --persist-entry <entry> <GB|none>   Ubuntu-type entry: saved files (see --persist)
       --remove-other              remove partitions this app didn't make (Ubuntu makes one by itself
                                   when started from a stick written by 0.4.2 or earlier)
@@ -59,6 +61,16 @@ public static class CliApp
                                   letter): its size in GB, none to remove it, or max for all the
                                   space the ISOs leave. Files on an existing one are moved via
                                   this PC and checked when it's resized.
+
+  Other jobs:
+  MultiBootUSB --disk <n> --clone-to <m> [--leave-out 2,5]
+      Copy the whole stick (ISOs, menu, tools files, saved files) to disk m, erasing it.
+  MultiBootUSB --disk <n> --test-capacity
+      Check the drive really holds its size (fake drives don't). ERASES the drive.
+  MultiBootUSB --disk <n> --report [file.html]
+      Save a printable page of what's on the stick.
+  MultiBootUSB --disk <n> --check-newer
+      List newer releases of the Ubuntu, Mint, Fedora and Debian ISOs on the stick.
 
   --yes        don't ask ""type YES to continue""
   Ctrl+C       while building: stop at the next safe point (finished ISOs stay on the stick)
@@ -74,6 +86,7 @@ public static class CliApp
         public bool AutoSetup; public string? Account; public string? ComputerName; public string? Edition;
         public List<string> Drivers = new();
         public string? Persist;
+        public string? Folder;
     }
 
     public static int Run(string[] args)
@@ -91,7 +104,11 @@ public static class CliApp
             int? diskNo = null;
             bool fresh = false, show = false, yes = false, updateBoot = false, check = false;
             string? title = null, tools = null;
-            bool removeOther = false;
+            bool removeOther = false, testCapacity = false, checkNewer = false;
+            int? cloneTo = null;
+            string? reportFile = null;
+            var leaveOut = new List<int>();
+            var setFolders = new List<(int Entry, string Name)>();
             var persistEntries = new List<(int Entry, string Size)>();
             var adds = new List<AddOp>();
             var removes = new List<int>();
@@ -164,6 +181,18 @@ public static class CliApp
                         break;
                     case "--persist-entry": { int n = NextInt("an entry number"); persistEntries.Add((n, Next("a size in GB or none"))); break; }
                     case "--remove-other": removeOther = true; break;
+                    case "--folder":
+                        (lastIso ?? throw new ArgumentException("--folder must come after --add or --replace (or use --set-folder).")).Folder = Next("a folder name");
+                        break;
+                    case "--set-folder": { int n = NextInt("an entry number"); setFolders.Add((n, Next("a folder name (\"\" for none)"))); break; }
+                    case "--clone-to": cloneTo = NextInt("the disk number to copy to"); break;
+                    case "--leave-out":
+                        foreach (var part in Next("entry numbers, e.g. 2,5").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            leaveOut.Add(int.TryParse(part, out int lo) ? lo : throw new ArgumentException("--leave-out needs entry numbers, e.g. 2,5"));
+                        break;
+                    case "--test-capacity": testCapacity = true; break;
+                    case "--report": reportFile = i + 1 < args.Length && !args[i + 1].StartsWith("--") ? args[++i] : ""; break;
+                    case "--check-newer": checkNewer = true; break;
                     case "--move": { int n = NextInt("an entry number"); moves.Add((n, NextInt("a position"))); break; }
                     case "--default": defaultPos = NextInt("a menu position"); break;
                     case "--timeout": timeout = Next("seconds or off"); break;
@@ -175,7 +204,73 @@ public static class CliApp
             var disk = DiskService.ListUsbDisks().FirstOrDefault(d => d.Number == diskNo)
                        ?? throw new ArgumentException($"Disk {diskNo} is not a USB drive that can be used (see --list).");
 
+            if (testCapacity)
+            {
+                if (!yes)
+                {
+                    Console.Write($"The capacity test ERASES EVERYTHING on {disk} and takes a while. Type YES to continue: ");
+                    if (Console.ReadLine()?.Trim() != "YES") { Console.WriteLine("Nothing was changed."); return 1; }
+                }
+                var test = new CapacityTest();
+                test.Log += Console.WriteLine;
+                int lastPct = -1;
+                test.Progress += (phase, done, total) =>
+                {
+                    int pct = (int)(100 * done / Math.Max(1, total));
+                    if (pct != lastPct && pct % 5 == 0) Console.WriteLine($"    {phase}: {pct}%");
+                    lastPct = pct;
+                };
+                using var testCts = new CancellationTokenSource();
+                Console.CancelKeyPress += (_, e) => { e.Cancel = true; testCts.Cancel(); };
+                return test.Run(disk, testCts.Token).Ok ? 0 : 4;
+            }
+
             var opened = fresh ? null : StickStore.TryOpen(disk.Number);
+            if (reportFile != null)
+            {
+                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                string file = reportFile.Length > 0 ? Path.GetFullPath(reportFile)
+                    : Path.Combine(LogFiles.ExeFolder, $"MultiBootUSB_Report_{DateTime.Now:yyyy-MM-dd_HH-mm}.html");
+                File.WriteAllText(file, StickReport.Html(disk, opened));
+                Console.WriteLine($"Report saved: {file}");
+                return 0;
+            }
+            if (checkNewer)
+            {
+                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                int found = 0;
+                foreach (var e in opened.Manifest.Entries)
+                {
+                    var newer = OnlineService.FindNewer(e.Id, e.MenuName, e.IsoFileName).GetAwaiter().GetResult();
+                    if (newer == null) continue;
+                    found++;
+                    Console.WriteLine($"{e.MenuName}: {newer.NewVersion} is out (on the stick: {newer.CurrentVersion}). Download: {newer.DownloadUrl}");
+                }
+                Console.WriteLine(found == 0 ? "No newer versions found (only Ubuntu, Linux Mint, Fedora and Debian can be checked)." : "Replace with --replace <entry> <file.iso>.");
+                return 0;
+            }
+            if (cloneTo is int target)
+            {
+                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                var to = DiskService.ListUsbDisks().FirstOrDefault(d => d.Number == target)
+                         ?? throw new ArgumentException($"Disk {target} is not a USB drive that can be used (see --list).");
+                var skip = leaveOut.Select(n => n >= 1 && n <= opened.Manifest.Entries.Count ? opened.Manifest.Entries[n - 1].Id
+                    : throw new ArgumentException($"There's no entry {n} on the stick (see --show).")).ToHashSet();
+                long need = Applier.CloneNeededBytes(opened, skip);
+                Console.WriteLine($"Copy needs {Format.Size(need)}; {to} holds {Format.Size(to.SizeBytes)}.");
+                if (need > to.SizeBytes) return Fail("It doesn't fit. Leave some ISOs out with --leave-out 2,5 (entry numbers from --show).");
+                if (!yes)
+                {
+                    Console.Write($"EVERYTHING on {to} will be erased. Type YES to continue: ");
+                    if (Console.ReadLine()?.Trim() != "YES") { Console.WriteLine("Nothing was changed."); return 1; }
+                }
+                var cloner = new Applier();
+                cloner.Log += Console.WriteLine;
+                using var cloneCts = new CancellationTokenSource();
+                Console.CancelKeyPress += (_, e) => { e.Cancel = true; cloneCts.Cancel(); };
+                cloner.CloneStick(disk, opened, to, skip, cloneCts.Token);
+                return 0;
+            }
             if (show)
             {
                 if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
@@ -219,6 +314,7 @@ public static class CliApp
                 plan.Replace(e, LoadIso(op));
                 if (op.Name != null) e.MenuName = op.Name;
                 if (op.Persist != null) e.PersistBytes = ParsePersist(e, op.Persist);
+                if (op.Folder != null) e.Folder = op.Folder;
             }
             foreach (int n in removes) plan.Remove(Entry(n));
             foreach (var op in adds)
@@ -226,8 +322,10 @@ public static class CliApp
                 var e = plan.Add(LoadIso(op));
                 if (op.Name != null) e.MenuName = op.Name;
                 if (op.Persist != null) e.PersistBytes = ParsePersist(e, op.Persist);
+                if (op.Folder != null) e.Folder = op.Folder;
             }
             foreach (var (n, size) in persistEntries) Entry(n).PersistBytes = ParsePersist(Entry(n), size);
+            foreach (var (n, name) in setFolders) Entry(n).Folder = name;
             if (plan.ForeignPartitions.Count > 0)
             {
                 plan.RemoveForeign = removeOther;
@@ -340,6 +438,11 @@ public static class CliApp
             iso.ExpectedSha256 = op.Hash;
             iso.ExpectedSource = "--sha256";
         }
+        else if (iso.ExpectedSha256 == null && OnlineService.LookupChecksum(iso.FileName).GetAwaiter().GetResult() is { } found)
+        {
+            iso.ExpectedSha256 = found.Hash;
+            iso.ExpectedSource = found.Source;
+        }
         Console.WriteLine($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" +
                           (iso.NeedsWimSplit ? ", install.wim will be split" : "") +
                           (iso.NeedsEsdConvert ? ", install.esd will be converted to .wim and split (adds 10-30 minutes)" : ""));
@@ -405,7 +508,7 @@ public static class CliApp
         {
             var e = m.Entries[i];
             string def = e.Id == (m.DefaultEntryId ?? m.Entries[0].Id) ? " (default)" : "";
-            Console.WriteLine($"  {i + 1}. {e.MenuName}{def}");
+            Console.WriteLine($"  {i + 1}. {e.MenuName}{def}{(string.IsNullOrWhiteSpace(e.Folder) ? "" : $"  [folder: {e.Folder}]")}");
             Console.WriteLine($"       {e.IsoFileName}, {Format.Size(e.ContentBytes)}, SHA-256 {Format.Hash(e.HashStatus).ToLowerInvariant()}");
             if (e.Editions.Count > 0) Console.WriteLine($"       Windows editions: {string.Join(", ", e.Editions)}");
             if (e.PersistPartitionGuid != null) Console.WriteLine($"       Keeps files: {Format.Size(e.PersistBytes)} (menu: \"{e.MenuName}{GrubConfig.KeepFilesSuffix}\")");

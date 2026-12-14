@@ -19,7 +19,7 @@ namespace MultiBootUSB.Core;
 /// added are touched. The menu is rewritten after each step, so if something fails
 /// halfway the stick still boots everything that's complete.
 /// </summary>
-public class Applier
+public partial class Applier
 {
     const int SwmPartMiB = 3800;   // size of each split install.wim part
 
@@ -54,6 +54,9 @@ public class Applier
         if (show) Say(what);
         else lock (logText) logText.Append($"[{DateTime.Now:HH:mm:ss}]   step: {what}\r\n");
     }
+
+    /// <summary>The id of the stick being built or changed (set once it's known), so an unfinished build can be continued.</summary>
+    public string? StickId { get; private set; }
 
     public static string ToolVersion =>
         Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
@@ -201,6 +204,23 @@ public class Applier
             statusWork = statusTotal;
             SetActivity("Done", false);
             int problems = results.Count(r => !r.Ok);
+            try
+            {
+                // Remembered on the stick, for the summary when it's opened and the stick report
+                var m = Clone(stick.Manifest);
+                var now = DateTime.UtcNow;
+                foreach (var (e, _, _) in lists)
+                {
+                    var me = m.Entries.First(x => x.Id == e.Id);
+                    me.LastCheckUtc = now;
+                    me.LastCheckOk = results.Any(r => r.MenuName == e.MenuName && r.Ok);
+                }
+                m.LastCheckUtc = now;
+                m.LastCheckOk = problems == 0;
+                File.WriteAllBytes(Path.Combine(bootRoot, StickStore.ManifestPath), JsonSerializer.SerializeToUtf8Bytes(m, StickStore.Json));
+                DiskService.Flush(new[] { bootRoot[..1] });
+            }
+            catch (Exception ex) { Say("(Couldn't save the check result on the stick: " + ex.Message + ")"); }
             Say(problems == 0 ? "Check finished: everything matches." : $"Check finished: {problems} problem(s) found.");
             ok = problems == 0;
             return results;
@@ -255,6 +275,7 @@ public class Applier
             var manifest = plan.Fresh
                 ? new StickManifest { StickId = StickPlan.NewId() }
                 : Clone(plan.Opened!.Manifest);
+            StickId = manifest.StickId;
             manifest.TimeoutSeconds = plan.TimeoutSeconds;
             manifest.MenuTitle = GrubConfig.CleanTitle(plan.MenuTitle);
             manifest.DefaultEntryId = plan.EffectiveDefault;
@@ -574,6 +595,16 @@ public class Applier
                 onStick += new FileInfo(newBootWim).Length - bootBytes;
             }
 
+            // Your own post-install files go where Windows Setup copies them into the new Windows
+            var postFiles = new List<FileInfo>();
+            if (iso.IsWindows && iso.Setup.HasPostInstall)
+            {
+                postFiles = new DirectoryInfo(iso.Setup.PostInstallFolder).EnumerateFiles("*", SearchOption.AllDirectories).ToList();
+                if (postFiles.FirstOrDefault(f => f.Length > Format.Fat32MaxFile) is FileInfo big)
+                    throw new InvalidOperationException($"{big.Name} in the post-install folder is over 4 GB, too big for FAT32.");
+                onStick += postFiles.Sum(f => f.Length);
+            }
+
             // Progress now uses the real size instead of the estimate
             totalWork = Math.Max(1, totalWork + (onStick - iso.OnStickBytes) * 2);
             long needed = Layout.PartitionBytes(onStick);
@@ -644,6 +675,14 @@ public class Applier
             }
             foreach (var f in extra.OrderBy(f => Path.GetFileName(f).Length).ThenBy(f => f))
                 copier.Copy(f, Path.Combine(target, "sources", Path.GetFileName(f)), ct);
+            if (postFiles.Count > 0)
+            {
+                // sources\$OEM$\$1 is copied to C:\ by Windows Setup; the answer file runs the chosen file at first sign-in
+                string oem = Path.Combine(target, "sources", "$OEM$", "$1", WindowsSetupOptions.PostInstallTarget);
+                foreach (var f in postFiles)
+                    copier.Copy(f.FullName, Path.Combine(oem, Path.GetRelativePath(iso.Setup.PostInstallFolder, f.FullName)), ct);
+                Say($"    Added {postFiles.Count} post-install file(s); {iso.Setup.PostInstallRun} runs at the first sign-in.");
+            }
             // Marker file the boot menu uses to find this partition
             copier.WriteBytes(Path.Combine(target, ".mbusb", e.Id), Encoding.UTF8.GetBytes(GrubConfig.CleanName(e.MenuName)));
             workDone += onStick;
@@ -695,7 +734,10 @@ public class Applier
                 ContentBytes = onStick,
                 WrittenUtc = DateTime.UtcNow,
                 Casper = iso.Casper,
+                CasperSafe = iso.CasperSafe,
                 CasperChecked = true,
+                CasperLevel = StickEntry.CurrentCasperLevel,
+                Folder = GrubConfig.CleanName(e.Folder),
             };
         }
         finally
@@ -824,7 +866,7 @@ public class Applier
     /// </summary>
     void UpgradeUbuntuEntries(int disk, string bootRoot, IEnumerable<StickEntry> entries)
     {
-        foreach (var e in entries.Where(x => x.CasperChecked != true && !x.IsWindows).ToList())
+        foreach (var e in entries.Where(x => x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows).ToList())
         {
             Step($"Checking whether \"{e.MenuName}\" is an Ubuntu-type ISO", show: false);
             try
@@ -833,7 +875,9 @@ public class Applier
                 string cfg = Path.Combine(root, Casper.GrubCfg.Replace('/', Path.DirectorySeparatorChar));
                 if (File.Exists(cfg))
                 {
-                    e.Casper ??= Casper.Parse(File.ReadAllText(cfg));
+                    string text = File.ReadAllText(cfg);
+                    e.Casper ??= Casper.Parse(text);
+                    e.CasperSafe ??= Casper.ParseSafe(text);
                     var changed = new List<WrittenFile>();
                     foreach (var rel in new[] { Casper.GrubCfg, "boot/grub/loopback.cfg" })
                     {
@@ -862,6 +906,7 @@ public class Applier
                     }
                 }
                 e.CasperChecked = true;
+                e.CasperLevel = StickEntry.CurrentCasperLevel;
             }
             catch (Exception ex)
             {
@@ -1139,7 +1184,7 @@ if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageInd
     void SaveMenu(string bootRoot, StickManifest manifest, StickPlan plan, Dictionary<string, StickEntry> done)
     {
         manifest.Entries = plan.Entries.Where(e => done.ContainsKey(e.Id))
-            .Select(e => { var s = done[e.Id]; s.MenuName = GrubConfig.CleanName(e.MenuName); return s; })
+            .Select(e => { var s = done[e.Id]; s.MenuName = GrubConfig.CleanName(e.MenuName); s.Folder = GrubConfig.CleanName(e.Folder); return s; })
             .ToList();
         if (!manifest.Entries.Any(x => x.Id == manifest.DefaultEntryId))
             manifest.DefaultEntryId = plan.EffectiveDefault != null && done.ContainsKey(plan.EffectiveDefault)

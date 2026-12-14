@@ -1,5 +1,25 @@
 [
   {
+    "version": "0.5.0",
+    "date": "2026-12-14",
+    "changes": [
+      "Check this PC (F9 in the boot menu): loads every ISO's boot file the way its menu line would, without starting it, and lists OK / REFUSED with this PC's reason. Shows whether Secure Boot is on. Use it on the PC you're about to install on.",
+      "Ubuntu-type ISOs now start directly from the stick's menu (their own signed kernel), so with two Ubuntu versions on one stick each line always starts the right one. Their \"safe graphics\" option becomes an extra line. ISOs already on the stick get this after Update boot menu or any change.",
+      "Folders in the boot menu: Folder... puts an ISO in a folder you name (e.g. Windows, Client tools). Esc goes back.",
+      "Test drive...: erases a USB drive, writes it all and reads it back to catch fake-capacity or failing drives (like H2testw), with write/read speeds.",
+      "Copy to another stick...: makes another USB drive an exact copy (ISOs, menu, tools files, Ubuntu saved files), everything read back to check it. If it doesn't fit, untick ISOs to leave out.",
+      "Continue an unfinished build: if a build fails or is cancelled, opening the stick again offers to carry on with the same ISOs and choices.",
+      "Published SHA-256 looked up automatically from the official site for Ubuntu (and flavours), Linux Mint, Fedora and Debian ISOs with no checksum file next to them.",
+      "Newer ISOs: when a stick is opened, newer releases of its Ubuntu, Mint, Fedora and Debian ISOs are looked for; Newer ISOs... downloads one, checks its SHA-256 and sets it to replace the old one.",
+      "Windows setup profiles: save a set of setup choices by name (e.g. per client) and pick it for another installer. Kept in the registry on this PC; no passwords.",
+      "Windows post-install files: choose a folder and a file to run; the folder goes inside that installer and the file runs at the first sign-in after Windows installs (output in run.log).",
+      "Report: a printable page of the stick (ISOs, versions, checksums, sizes, last check, layout).",
+      "Help > Copy diagnostics: copies versions, the drive's layout, the stick's contents and the last log, to paste when something goes wrong.",
+      "The window shows a one-line summary when a stick is opened (ISOs, last check, free space). Check stick results are now remembered on the stick.",
+      "Command line: --folder, --set-folder, --clone-to (with --leave-out), --test-capacity, --report, --check-newer."
+    ]
+  },
+  {
     "version": "0.4.3",
     "date": "2026-12-14",
     "changes": [

@@ -15,11 +15,65 @@ public static class GrubConfig
     public const string KeepFilesSuffix = " - keeps your files";
     public const string FreshSuffix = " - fresh (to install)";
 
+    public const string SafeSuffix = " - safe graphics";
+    public const string CheckId = "mb-checkpc";
+
     /// <summary>True when an entry gets a second "keeps your files" line in the menu.</summary>
     public static bool HasKeepFiles(StickEntry e) => e.Casper != null && e.PersistPartitionGuid != null;
 
-    /// <summary>Lines in the menu for the ISOs (an Ubuntu entry with saved files has two).</summary>
-    public static int Rows(StickManifest m) => m.Entries.Count + m.Entries.Count(HasKeepFiles);
+    /// <summary>One line of the menu for an ISO: its title, id, and how it starts.</summary>
+    public record Line(string Title, string Id, StickEntry Entry, CasperBoot? Kernel, string Args);
+
+    /// <summary>
+    /// The menu lines for one ISO. Ubuntu-type ISOs are started directly (their own signed kernel),
+    /// so with two of them on the stick each line always starts the right one; their own menu would
+    /// look for "the first Ubuntu" on the stick. Everything else starts its own boot file.
+    /// </summary>
+    public static List<Line> LinesFor(StickEntry e)
+    {
+        var lines = new List<Line>();
+        if (e.Casper is not CasperBoot c)
+        {
+            lines.Add(new Line(e.MenuName, MenuId(e.Id), e, null, ""));
+            return lines;
+        }
+        bool keep = HasKeepFiles(e);
+        lines.Add(new Line(e.MenuName + (keep ? FreshSuffix : ""), MenuId(e.Id), e, c, Casper.FreshArgs(c.Args)));
+        if (keep) lines.Add(new Line(e.MenuName + KeepFilesSuffix, KeepFilesId(e.Id), e, c, Casper.PersistentArgs(c.Args)));
+        if (e.CasperSafe is CasperBoot safe) lines.Add(new Line(e.MenuName + SafeSuffix, MenuId(e.Id) + "-safe", e, safe, Casper.FreshArgs(safe.Args)));
+        return lines;
+    }
+
+    /// <summary>Folders in menu order (each where its first entry is), with their entries.</summary>
+    public static List<(string Name, string Id, List<StickEntry> Entries)> Folders(StickManifest m)
+    {
+        var result = new List<(string, string, List<StickEntry>)>();
+        foreach (var e in m.Entries.Where(e => !string.IsNullOrWhiteSpace(e.Folder)))
+        {
+            string name = CleanName(e.Folder);
+            int i = result.FindIndex(f => f.Item1.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) result.Add((name, "mb-f" + (result.Count + 1), new List<StickEntry> { e }));
+            else result[i].Item3.Add(e);
+        }
+        return result;
+    }
+
+    /// <summary>The id GRUB needs to start an entry by default ("folder&gt;entry" for one in a folder).</summary>
+    public static string DefaultPath(StickManifest m, StickEntry e)
+    {
+        var f = Folders(m).FirstOrDefault(f => f.Entries.Contains(e));
+        return f.Id != null ? $"{f.Id}>{MenuId(e.Id)}" : MenuId(e.Id);
+    }
+
+    /// <summary>
+    /// Rows in the main menu, for the theme's list height. The list is exactly that tall, so the F9-F12
+    /// lines sit just below it; a folder or the check menu with more lines than that scrolls.
+    /// </summary>
+    public static int Rows(StickManifest m)
+    {
+        var folders = Folders(m);
+        return m.Entries.Where(e => string.IsNullOrWhiteSpace(e.Folder)).Sum(e => LinesFor(e).Count) + folders.Count;
+    }
 
     /// <summary>Path of the marker file that identifies an entry's partition.</summary>
     public static string MarkerPath(string entryId) => "/.mbusb/" + entryId;
@@ -103,7 +157,7 @@ terminal-border: ""0""
     height = 20
     align = ""center""
     color = ""#c3c8d2""
-    text = ""F10  Reboot        F11  Shut down        F12  UEFI firmware settings""
+    text = ""F9  Check this PC      F10  Reboot      F11  Shut down      F12  UEFI firmware settings""
 }}
 
 + label {{
@@ -113,7 +167,7 @@ terminal-border: ""0""
     height = 20
     align = ""center""
     color = ""#6f7785""
-    text = ""Up/Down to choose, Enter to start.   e: edit entry   c: command line""
+    text = ""Up/Down to choose, Enter to start, Esc to go back.   e: edit entry   c: command line""
 }}
 ";
     }
@@ -142,7 +196,7 @@ terminal-border: ""0""
         sb.Append("}\n\n");
 
         var def = m.Entries.FirstOrDefault(e => e.Id == m.DefaultEntryId) ?? m.Entries.FirstOrDefault();
-        if (def != null) sb.Append($"set default=\"{MenuId(def.Id)}\"\n");
+        if (def != null) sb.Append($"set default=\"{DefaultPath(m, def)}\"\n");
         if (m.TimeoutSeconds is int t && t >= 0)
         {
             sb.Append($"set timeout={t}\n");
@@ -152,45 +206,142 @@ terminal-border: ""0""
         {
             sb.Append("set timeout=-1\n");   // wait until something is picked
         }
-        sb.Append('\n');
+        // Folders are menus of their own: they need the look and these settings passed on
+        sb.Append("export mb_gfx mb_theme\n\n");
 
+        AppendCheck(sb, m);
+
+        var folders = Folders(m);
+        var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int topRows = 0;
         foreach (var e in m.Entries)
         {
-            bool keep = HasKeepFiles(e);
-            // The ISO's own menu: a fresh start (with "nopersistent" in it), the one to install from
-            sb.Append($"menuentry \"  {Escape(e.MenuName + (keep ? FreshSuffix : ""))}\" --id {MenuId(e.Id)} {{\n");
-            sb.Append("    mb_clear\n");
-            sb.Append($"    search --no-floppy --file --set=root {MarkerPath(e.Id)}\n");
-            sb.Append("    chainloader /EFI/BOOT/BOOTX64.EFI\n");
-            sb.Append("}\n");
-            if (keep)
+            if (string.IsNullOrWhiteSpace(e.Folder))
             {
-                // Ubuntu's own signed kernel started straight from here, told to use the saved-files
-                // partition (label "writable"). Secure Boot checks the kernel's signature (via shim).
-                var c = e.Casper!;
-                sb.Append($"menuentry \"  {Escape(e.MenuName + KeepFilesSuffix)}\" --id {KeepFilesId(e.Id)} {{\n");
-                sb.Append("    mb_clear\n");
-                sb.Append($"    search --no-floppy --file --set=root {MarkerPath(e.Id)}\n");
-                sb.Append("    set gfxpayload=keep\n");
-                sb.Append($"    linux {c.Kernel} {Casper.PersistentArgs(c.Args)}\n");
-                sb.Append($"    initrd {c.Initrd}\n");
-                sb.Append("}\n");
+                foreach (var line in LinesFor(e)) { AppendLine(sb, line, ""); topRows++; }
+                continue;
             }
+            var f = folders.First(x => x.Entries.Contains(e));
+            if (!done.Add(f.Name)) continue;
+            sb.Append($"submenu \"  {Escape(f.Name)}\" --id {f.Id} {{\n");
+            sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_theme/theme.txt; fi\n");
+            int rows = 0;
+            foreach (var fe in f.Entries)
+                foreach (var line in LinesFor(fe)) { AppendLine(sb, line, "    "); rows++; }
+            AppendShortcuts(sb, rows, "    ", m);
+            sb.Append("}\n");
+            topRows++;
         }
-
         sb.Append('\n');
-        // GRUB shows at least 3 rows: blank rows (that do nothing) keep the shortcut entries below them
-        for (int i = Rows(m); i < MinRows; i++)
-            sb.Append($"menuentry \" \" --id mb-blank{i} {{\n    true\n}}\n");
-
-        // F10 / F11 / F12 (shown at the bottom of the screen). Listed after the ISOs, below the
-        // visible part of the list, so they're there in GRUB's plain text menu too.
-        sb.Append($"menuentry \"  Reboot (F10)\" --hotkey=f10 --id {RebootId} {{\n    reboot\n}}\n");
-        sb.Append($"menuentry \"  Shut down (F11)\" --hotkey=f11 --id {ShutdownId} {{\n    halt\n}}\n");
-        sb.Append("if fwsetup --is-supported; then\n");
-        sb.Append($"    menuentry \"  UEFI firmware settings (F12)\" --hotkey=f12 --id {FirmwareId} {{\n        fwsetup\n    }}\n");
-        sb.Append("fi\n");
+        AppendShortcuts(sb, topRows, "", m);
         return sb.ToString();
+    }
+
+    static void AppendLine(StringBuilder sb, Line line, string ind)
+    {
+        sb.Append($"{ind}menuentry \"  {Escape(line.Title)}\" --id {line.Id} {{\n");
+        sb.Append($"{ind}    mb_clear\n");
+        sb.Append($"{ind}    search --no-floppy --file --set=root {MarkerPath(line.Entry.Id)}\n");
+        if (line.Kernel is CasperBoot k)
+        {
+            // Ubuntu's own signed kernel, started straight from here (Secure Boot checks it via shim)
+            sb.Append($"{ind}    set gfxpayload=keep\n");
+            sb.Append($"{ind}    linux {k.Kernel} {line.Args}\n");
+            sb.Append($"{ind}    initrd {k.Initrd}\n");
+        }
+        else sb.Append($"{ind}    chainloader /EFI/BOOT/BOOTX64.EFI\n");
+        sb.Append($"{ind}}}\n");
+    }
+
+    // Blank rows to fill GRUB's minimum list, then the F9-F12 shortcuts below the visible list
+    static void AppendShortcuts(StringBuilder sb, int rows, string ind, StickManifest m)
+    {
+        for (int i = rows; i < MinRows; i++)
+            sb.Append($"{ind}menuentry \" \" --id mb-blank{i} {{\n{ind}    true\n{ind}}}\n");
+        AppendCheckMenu(sb, m, ind);
+        sb.Append($"{ind}menuentry \"  Reboot (F10)\" --hotkey=f10 --id {RebootId} {{\n{ind}    reboot\n{ind}}}\n");
+        sb.Append($"{ind}menuentry \"  Shut down (F11)\" --hotkey=f11 --id {ShutdownId} {{\n{ind}    halt\n{ind}}}\n");
+        sb.Append($"{ind}if fwsetup --is-supported; then\n");
+        sb.Append($"{ind}    menuentry \"  UEFI firmware settings (F12)\" --hotkey=f12 --id {FirmwareId} {{\n{ind}        fwsetup\n{ind}    }}\n");
+        sb.Append($"{ind}fi\n");
+    }
+
+    /// <summary>Every menu line as a check: (title, entry id, "chain" or "linux", kernel path).</summary>
+    static IEnumerable<(string Title, string Id, string Kind, string Kernel)> Checks(StickManifest m) =>
+        m.Entries.SelectMany(LinesFor).Select(l => (l.Title, l.Entry.Id, l.Kernel != null ? "linux" : "chain", l.Kernel?.Kernel ?? ""));
+
+    // F9: a menu of its own with "Check everything" and one line per ISO line
+    static void AppendCheckMenu(StringBuilder sb, StickManifest m, string ind)
+    {
+        sb.Append($"{ind}submenu \"  Check this PC (F9)\" --hotkey=f9 --id {CheckId} {{\n");
+        sb.Append($"{ind}    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_theme/theme.txt; fi\n");
+        sb.Append($"{ind}    menuentry \"  Check everything on the stick\" --id mb-check-all {{\n");
+        sb.Append($"{ind}        mb_check_start\n");
+        foreach (var c in Checks(m)) sb.Append($"{ind}        mb_try \"{Escape(c.Title)}\" {c.Id} {c.Kind} {c.Kernel}\n");
+        sb.Append($"{ind}        mb_check_end\n");
+        sb.Append($"{ind}    }}\n");
+        int n = 0;
+        foreach (var c in Checks(m))
+        {
+            sb.Append($"{ind}    menuentry \"  Check only: {Escape(c.Title)}\" --id mb-check-{++n} {{\n");
+            sb.Append($"{ind}        mb_check_start\n");
+            sb.Append($"{ind}        mb_try \"{Escape(c.Title)}\" {c.Id} {c.Kind} {c.Kernel}\n");
+            sb.Append($"{ind}        mb_check_end\n");
+            sb.Append($"{ind}    }}\n");
+        }
+        sb.Append($"{ind}}}\n");
+    }
+
+    /// <summary>
+    /// "Check this PC" (F9): loads (without starting) each ISO's boot file or kernel the way its menu
+    /// line would, so this PC's Secure Boot settings decide, and shows OK / REFUSED with the PC's reason.
+    /// GRUB can't unload a file, and after one is refused it can't load others reliably, so checking stops
+    /// at the first refused one and the PC restarts afterwards (also so nothing loaded here is started).
+    /// </summary>
+    static void AppendCheck(StringBuilder sb, StickManifest m)
+    {
+        sb.Append("function mb_check_start {\n");
+        sb.Append("    set mb_refused=0\n");
+        sb.Append("    set color_normal=white/black\n");
+        sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then background_color black; fi\n");
+        sb.Append("    clear\n");
+        sb.Append("    echo \"Check this PC: can the ISOs on this stick start here?\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    if [ \"$shim_lock\" = \"y\" ]; then\n");
+        sb.Append("        echo \"Secure Boot is ON. Each signed boot file is checked against this PC's Secure Boot keys\"\n");
+        sb.Append("        echo \"and its list of blocked files. Nothing is started.\"\n");
+        sb.Append("    else\n");
+        sb.Append("        echo \"Secure Boot is OFF (or not enforced) on this PC, so everything on the stick can start.\"\n");
+        sb.Append("    fi\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("}\n");
+        sb.Append("function mb_try {\n");
+        sb.Append("    if [ \"$mb_refused\" = \"1\" ]; then echo \"  not checked $1\"; return; fi\n");
+        sb.Append("    if search --no-floppy --file --set=root /.mbusb/$2; then\n");
+        sb.Append("        if [ \"$3\" = \"linux\" ]; then\n");
+        sb.Append("            if linux $4; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");
+        sb.Append("        else\n");
+        sb.Append("            if chainloader /EFI/BOOT/BOOTX64.EFI; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");
+        sb.Append("        fi\n");
+        sb.Append("    else\n");
+        sb.Append("        echo \"  NOT FOUND   $1 (its partition is missing from the stick)\"\n");
+        sb.Append("    fi\n");
+        sb.Append("}\n");
+        sb.Append("function mb_check_end {\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    if [ \"$mb_refused\" = \"1\" ]; then\n");
+        sb.Append("        echo \"REFUSED: this PC's Secure Boot won't start it; the 'error:' line above is the PC's reason.\"\n");
+        sb.Append("        echo \"Update that ISO (or this PC's firmware), or turn Secure Boot off for this install.\"\n");
+        sb.Append("        echo \"Checking stops at a refused file (GRUB can't check more after one); use Check only:\"\n");
+        sb.Append("        echo \"to check the others one at a time.\"\n");
+        sb.Append("    else\n");
+        sb.Append("        echo \"Everything checked can start on this PC.\"\n");
+        sb.Append("    fi\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Press Esc to restart the PC. (It restarts after a check, so nothing loaded here is started.)\"\n");
+        sb.Append("    sleep --interruptible 3600\n");
+        sb.Append("    reboot\n");
+        sb.Append("}\n\n");
     }
 
     /// <summary>Menu names can't break the menu: quotes, backslashes and $ are escaped, line breaks removed.</summary>

@@ -120,6 +120,53 @@ happen; ISOs written by 0.4.2 or earlier get it the next time the stick is chang
 menu** is clicked. If Ubuntu already made one, the app asks when the stick is opened whether to
 remove it.
 
+### In the boot menu: Check this PC (F9)
+
+Press **F9** in the stick's menu on the PC you're about to install on. **Check everything** loads
+(without starting) each ISO's boot file or kernel the way its menu line would, so that PC's Secure
+Boot keys and block list decide, and lists **OK** or **REFUSED** with the PC's reason. It also says
+whether Secure Boot is on. GRUB can't reliably load anything after a file is refused, so checking
+stops at the first refused one (use **Check only:** for the others), and the PC restarts when you
+press Esc so nothing loaded by the check gets started.
+
+### Folders
+
+**Folder...** puts the selected ISO in a boot menu folder you name (e.g. Windows, Client tools).
+Esc goes back to the main menu.
+
+### Test drive
+
+**Test drive...** erases the selected USB drive, writes test data across all of it and reads it back,
+to catch fake-capacity or failing drives before you trust them (like H2testw). It shows write and
+read speeds. The drive is left empty.
+
+### Copy to another stick
+
+**Copy to another stick...** makes another USB drive an exact copy: boot menu, ISOs, tools files and
+Ubuntu's saved files, all read back to check them. If it doesn't fit, untick ISOs to leave out.
+
+### Checksums, newer ISOs and unfinished builds
+
+For Ubuntu (and flavours), Linux Mint, Fedora and Debian ISOs with no checksum file next to them,
+the published SHA-256 is looked up on the official download site. When a stick is opened, newer
+releases of those ISOs are looked for; **Newer ISOs...** downloads one, checks it and sets it to
+replace the old one. (The checksum lists themselves aren't signature-checked.)
+
+If a build fails or is cancelled, opening the stick again offers to continue with the same ISOs and
+choices (kept in the registry, not on the stick).
+
+### Windows profiles and post-install files
+
+In **Windows setup...**, **Save as profile...** keeps a set of choices by name (e.g. per client) in the
+registry on this PC; pick it for the next installer. **After Windows installs, run your own files**
+copies a folder into that installer (`sources\$OEM$\$1`, which Setup copies to
+`C:\MultiBootUSB\PostInstall`) and runs the chosen file at the first sign-in; output goes to `run.log`.
+
+### Report and diagnostics
+
+**Report** saves a printable page of the stick next to the .exe and opens it. **Help > Copy diagnostics**
+copies versions, the drive's layout, the stick's contents and the last log to the clipboard.
+
 ### Logs
 
 Each build or change saves a log in the same folder as `MultiBootUSB.exe`
@@ -140,6 +187,11 @@ MultiBootUSB --disk 2 --replace 3 C:\ISOs\ubuntu-26.04.iso --remove 2
 MultiBootUSB --disk 2 --tools 16        (tools partition of 16 GB; also none or max)
 MultiBootUSB --disk 2 --add C:\ISOs\ubuntu.iso --persist 16   (Ubuntu that keeps 16 GB of files)
 MultiBootUSB --disk 2 --persist-entry 3 none --remove-other
+MultiBootUSB --disk 2 --add C:\ISOs\Win11.iso --folder "Windows"
+MultiBootUSB --disk 2 --clone-to 3 --leave-out 4
+MultiBootUSB --disk 3 --test-capacity
+MultiBootUSB --disk 2 --report
+MultiBootUSB --disk 2 --check-newer
 ```
 
 ### Updates
