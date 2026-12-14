@@ -73,6 +73,13 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
                         $"{iso.FileName} contains {f.Name} ({Format.Size(f.Length)}), which is too big for FAT32 " +
                         "and can't be split.");
             }
+
+            // An install.esd that has to be converted: list its editions so some can be left out
+            if (iso.NeedsEsdConvert)
+            {
+                iso.Editions = WindowsEditions(esd);
+                iso.KeepEditions = IsoImage.DefaultEditions(iso.Editions);
+            }
         }
         catch
         {
@@ -93,6 +100,21 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
             iso.ExpectedSource = found.Value.Source;
         }
         return iso;
+    }
+
+    /// <summary>The editions (image index and name) in a Windows install image.</summary>
+    public static List<WindowsEdition> WindowsEditions(string imagePath)
+    {
+        string text = PowerShellRunner.Run(
+            $"Get-WindowsImage -ImagePath {PowerShellRunner.Quote(imagePath)} | ForEach-Object {{ \"$($_.ImageIndex)|$($_.ImageName)\" }}");
+        var list = new List<WindowsEdition>();
+        foreach (var line in text.Split('\n'))
+        {
+            var parts = line.Trim().Split('|', 2);
+            if (parts.Length == 2 && int.TryParse(parts[0], out int idx)) list.Add(new WindowsEdition(idx, parts[1].Trim()));
+        }
+        if (list.Count == 0) throw new InvalidOperationException($"Couldn't read the Windows editions in {Path.GetFileName(imagePath)}.");
+        return list;
     }
 
     public static string Sha256OfFile(string path)

@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.3.0",
+    "date": "2026-12-14",
+    "changes": [
+      "Much faster Windows builds: when install.esd has to be converted, you choose which editions to keep (Editions... button; Home and Pro to start with). Windows Setup offers only the editions kept.",
+      "The converted Windows image uses fast compression, so converting takes less time.",
+      "Windows images are converted before their partition is made, so the partition is the size really needed (less wasted space on the stick).",
+      "Cancel build button: stops at the next safe point. ISOs that finished stay on the stick and in the menu; the unfinished one is removed so its space is free; a replacement stopped before the old ISO was touched keeps the old ISO. The log is saved as _CANCELLED.log. On the command line, Ctrl+C does the same.",
+      "If a build fails part-way through an ISO, its unfinished partition is removed too.",
+      "Command line: --editions \"Home,Pro\" (or \"all\") after --add or --replace."
+    ]
+  },
+  {
     "version": "0.2.9",
     "date": "2026-12-14",
     "changes": [

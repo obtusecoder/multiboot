@@ -27,6 +27,9 @@ public class PartInfo
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum HashStatus { NotChecked, Verified, Mismatch }
 
+/// <summary>One edition inside a Windows install image (e.g. index 6, "Windows 11 Pro").</summary>
+public record WindowsEdition(int Index, string Name);
+
 /// <summary>An ISO file the user has picked, plus what was found inside it.</summary>
 public class IsoImage
 {
@@ -49,8 +52,31 @@ public class IsoImage
     public long EsdBytes { get; set; }
     public bool NeedsEsdConvert => IsWindows && EsdBytes >= Format.Fat32MaxFile;
 
-    /// <summary>A .wim made from an .esd is bigger (less compression); this allows for that.</summary>
-    public const double EsdToWimGrowth = 1.6;
+    /// <summary>
+    /// A .wim made from an .esd is bigger (fast compression instead of the .esd's very strong one).
+    /// This estimate is only used to check there's room; the partition is made the real size after converting.
+    /// </summary>
+    public const double EsdToWimGrowth = 2.0;
+
+    /// <summary>The Windows editions in install.esd (read when it needs converting).</summary>
+    public List<WindowsEdition> Editions { get; set; } = new();
+
+    /// <summary>Image indexes of the editions to keep; the rest are left out of the converted image.</summary>
+    public HashSet<int> KeepEditions { get; set; } = new();
+
+    public List<WindowsEdition> KeptEditions => Editions.Where(e => KeepEditions.Contains(e.Index)).ToList();
+
+    /// <summary>"2 of 11 editions" for the list; empty when editions don't apply.</summary>
+    public string EditionsText => NeedsEsdConvert && Editions.Count > 0 ? $"{KeepEditions.Count} of {Editions.Count} editions" : "";
+
+    /// <summary>Home and Pro to start with (not N, Education, Workstations...); all if neither is there.</summary>
+    public static HashSet<int> DefaultEditions(List<WindowsEdition> editions)
+    {
+        var pick = editions.Where(e => System.Text.RegularExpressions.Regex.IsMatch(e.Name.Trim(), @"^Windows \d+ (Home|Pro)$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            .Select(e => e.Index).ToHashSet();
+        return pick.Count > 0 ? pick : editions.Select(e => e.Index).ToHashSet();
+    }
 
     /// <summary>Space the ISO's files will take on the stick.</summary>
     public long OnStickBytes => NeedsEsdConvert
@@ -100,6 +126,8 @@ public class StickEntry
     public HashStatus HashStatus { get; set; }
     public string HashSource { get; set; } = "";
     public bool IsWindows { get; set; }
+    /// <summary>Windows editions kept when install.esd was converted (empty = all, or not applicable).</summary>
+    public List<string> Editions { get; set; } = new();
     public string OriginalLabel { get; set; } = "";
     public string FatLabel { get; set; } = "";
     public string PartitionGuid { get; set; } = "";

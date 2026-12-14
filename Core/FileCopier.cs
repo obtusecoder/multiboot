@@ -27,8 +27,9 @@ public class FileCopier
     public Func<string, byte[], byte[]?>? Patch { get; set; }
 
     /// <summary>Copies one file. If Patch changes it, the changed version is written.</summary>
-    public void Copy(string src, string dst)
+    public void Copy(string src, string dst, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
         var info = new FileInfo(src);
         FileStarted?.Invoke(dst);
@@ -53,6 +54,7 @@ public class FileCopier
             int read;
             while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
             {
+                ct.ThrowIfCancellationRequested();
                 output.Write(buffer, 0, read);
                 hash.AppendData(buffer, 0, read);
                 total += read;
@@ -89,13 +91,14 @@ public class FileCopier
     /// Returns the files that don't match (empty = all good).
     /// </summary>
     public static List<string> Verify(IEnumerable<WrittenFile> files, Action<long>? progress, Action<string>? log,
-                                      Action<string>? fileStarted = null)
+                                      Action<string>? fileStarted = null, CancellationToken ct = default)
     {
         var bad = new List<string>();
         long done = 0;
         bool warnedCache = false;
         foreach (var f in files)
         {
+            ct.ThrowIfCancellationRequested();
             fileStarted?.Invoke(f.Path);
             try
             {

@@ -58,11 +58,12 @@ public class Applier
     public static string ToolVersion =>
         Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
 
-    public void Apply(StickPlan plan)
+    public void Apply(StickPlan plan, CancellationToken ct = default)
     {
         string? bootRoot = null;
         bool autoPlayPaused = false;
         bool ok = false;
+        bool cancelled = false;
         Say($"MultiBoot USB Builder {ToolVersion}");
         Say(plan.Fresh ? $"Building a new stick on {plan.Disk} (everything on it is erased)"
                        : $"Changing the stick on {plan.Disk}");
@@ -75,6 +76,7 @@ public class Applier
             if (problems.Count > 0) throw new InvalidOperationException(string.Join("\n", problems));
             if (!plan.Fresh && !plan.HasChanges) { Say("Nothing to change."); ok = true; return; }
 
+            ct.ThrowIfCancellationRequested();
             Step("Checking the USB drive is still the one chosen", show: false);
             CheckSameDisk(plan.Disk);
             Step("Pausing AutoPlay (stops \"format this disk?\" pop-ups)", show: false);
@@ -90,12 +92,16 @@ public class Applier
             // Entries done so far (untouched ones count as done)
             var done = new Dictionary<string, StickEntry>();
             foreach (var e in plan.Entries.Where(e => !e.NeedsWrite)) done[e.Id] = e.Existing!;
+            doneForRestore = done;
+            manifestForRestore = manifest;
+            planForRestore = plan;
 
             // ---- 1. Make room
             int disk = plan.Disk.Number;
             SpacePlan space;
             if (plan.Fresh)
             {
+                ct.ThrowIfCancellationRequested();
                 Step("Erasing the USB drive (diskpart: clean, convert gpt)...");
                 SetActivity("Erasing the USB drive", false);
                 DiskService.WipeToGpt(disk);
@@ -131,25 +137,20 @@ public class Applier
                 if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
             }
 
-            foreach (var e in plan.Entries.Where(e => e.IsReplace && !space.InPlace.Contains(e.Id)))
-            {
-                Step($"Removing the old partition of \"{e.Existing!.MenuName}\" (the new ISO needs more room)");
-                DiskService.RemovePartition(disk, e.Existing.PartitionGuid);
-            }
-
             // The menu now shows only what's complete, so the stick boots if a later step fails
             Step("Writing the boot menu", show: false);
             SaveMenu(bootRoot, manifest, plan, done);
 
             // ---- 2. Write each new or replacement ISO
             var writes = plan.Entries.Where(e => e.NeedsWrite).ToList();
-            long totalWork = Math.Max(1, writes.Sum(e => e.NewIso!.OnStickBytes) * 2);   // copy + verify
-            long workDone = 0;
+            totalWork = Math.Max(1, writes.Sum(e => e.NewIso!.OnStickBytes) * 2);   // copy + verify
+            workDone = 0;
             var usedLabels = new HashSet<string>(done.Values.Select(v => v.FatLabel), StringComparer.OrdinalIgnoreCase)
                 { StickStore.BootLabel };
 
             for (int i = 0; i < writes.Count; i++)
             {
+                ct.ThrowIfCancellationRequested();
                 var e = writes[i];
                 var iso = e.NewIso!;
                 string label = UniqueLabel(FatLabel(iso), usedLabels);
@@ -159,52 +160,7 @@ public class Applier
                 string what = $"{i + 1} of {writes.Count}: {GrubConfig.CleanName(e.MenuName)}";
                 Say($"    SHA-256 {iso.Sha256}: {HashLine(iso)}");
 
-                Step($"Creating the partition for {iso.FileName} (label {label})", show: false);
-                SetActivity($"Preparing {what}", false, "Creating its partition");
-                PartInfo part = space.InPlace.Contains(e.Id)
-                    ? DiskService.Reformat(disk, e.Existing!.PartitionGuid, label)
-                    : DiskService.CreateFat32(disk, space.NewOffsets[e.Id], e.NeededBytes, label);
-                string target = part.Letter + @":\";
-
-                long baseWork = workDone;
-                itemBase = baseWork;
-                itemTotal = iso.OnStickBytes;
-                var written = WriteIso(e, iso, target, label, what, b => Report(baseWork + b, totalWork));
-                workDone += iso.OnStickBytes;
-
-                Step($"Checking what was written for {iso.FileName} (reading it back from the stick)", show: false);
-                Say("    Checking what was written...");
-                SetActivity($"Checking {what}", false, "Saving everything to the stick first");
-                DiskService.Flush(new[] { part.Letter });
-                long verifyBase = workDone;
-                itemBase = verifyBase;
-                itemTotal = written.Sum(w => w.Length);
-                SetActivity($"Checking {what} (reading it back from the stick)", true);
-                var bad = FileCopier.Verify(written, b => Report(verifyBase + b, totalWork), Say,
-                    f => SetDetail(Path.GetRelativePath(target, f)));
-                workDone += iso.OnStickBytes;
-                if (bad.Count > 0)
-                    throw new InvalidOperationException(
-                        $"{bad.Count} file(s) read back from the USB drive don't match what was written " +
-                        $"(first: {bad[0]}). The USB drive may be faulty.");
-                Say($"    Verified {written.Count} files.");
-
-                done[e.Id] = new StickEntry
-                {
-                    Id = e.Id,
-                    MenuName = GrubConfig.CleanName(e.MenuName),
-                    IsoFileName = iso.FileName,
-                    IsoSha256 = iso.Sha256,
-                    HashStatus = iso.HashStatus,
-                    HashSource = iso.ExpectedSource,
-                    IsWindows = iso.IsWindows,
-                    OriginalLabel = iso.VolumeLabel,
-                    FatLabel = label,
-                    PartitionGuid = part.Guid,
-                    PartitionBytes = part.Size,
-                    ContentBytes = iso.ContentBytes,
-                    WrittenUtc = DateTime.UtcNow,
-                };
+                done[e.Id] = WriteOne(plan, e, iso, label, what, ct)!;
                 Step($"Adding {iso.FileName} to the boot menu", show: false);
                 SaveMenu(bootRoot, manifest, plan, done);
             }
@@ -220,6 +176,17 @@ public class Applier
             Say("Done. Eject the USB drive safely before removing it.");
             ok = true;
         }
+        catch (Exception ex) when (ex is OperationCanceledException)
+        {
+            cancelled = true;
+            Say($"CANCELLED while: {step}");
+            SetActivity("Cancelled", false);
+            lock (logText) logText.Append("\r\n==================== BUILD CANCELLED ====================\r\n" +
+                                          $"Cancelled while: {step}\r\n" +
+                                          "ISOs that had finished are on the stick and in its menu; the unfinished one was removed.\r\n" +
+                                          "========================================================\r\n");
+            throw;
+        }
         catch (Exception ex)
         {
             Say($"FAILED while: {step}");
@@ -231,7 +198,219 @@ public class Applier
         {
             ToolTrace.Line = null;
             if (autoPlayPaused) DiskService.ResumeAutoPlay();
-            SaveLog(bootRoot, ok);
+            if (bootRoot != null && restoreOnExit.Count > 0)
+            {
+                // A replacement that was stopped before its old partition was touched: keep the old ISO in the menu
+                try
+                {
+                    foreach (var (id, entry) in restoreOnExit) doneForRestore![id] = entry;
+                    SaveMenu(bootRoot, manifestForRestore!, planForRestore!, doneForRestore!);
+                    Say("The ISO that was going to be replaced is still on the stick and in its menu.");
+                }
+                catch (Exception ex) { Say("(Couldn't put the old ISO back in the menu: " + ex.Message + ")"); }
+            }
+            SaveLog(bootRoot, ok, cancelled);
+        }
+    }
+
+    // Progress across all ISOs being written (copy + read-back), in bytes
+    long totalWork = 1, workDone;
+
+    // Used when a replacement is stopped before its old partition was touched
+    readonly List<(string Id, StickEntry Entry)> restoreOnExit = new();
+    Dictionary<string, StickEntry>? doneForRestore;
+    StickManifest? manifestForRestore;
+    StickPlan? planForRestore;
+
+    /// <summary>
+    /// Writes one ISO: prepares it on this PC (Windows image conversion/splitting), creates its
+    /// partition at the size it really needs, copies the files and reads them back.
+    /// If it's cancelled or fails, the unfinished partition is removed again.
+    /// </summary>
+    StickEntry? WriteOne(StickPlan plan, PlanEntry e, IsoImage iso, string label, string what, CancellationToken ct)
+    {
+        int disk = plan.Disk.Number;
+        bool touchedOld = false;
+        PartInfo? created = null;
+        bool complete = false;
+        string? temp = null;
+
+        Step($"Mounting {iso.FileName}", show: false);
+        SetActivity($"Preparing {what}", false, "Opening the ISO");
+        string src = IsoService.Mount(iso.Path);
+        try
+        {
+            // ---- a. Windows image prepared on this PC first, so the partition can be made the size it needs
+            string wim = Path.Combine(src, @"sources\install.wim");
+            string esd = Path.Combine(src, @"sources\install.esd");
+            var extra = new List<string>();   // prepared files that go into \sources on the stick
+            long onStick = iso.ContentBytes;
+            if (iso.NeedsWimSplit)
+            {
+                Step($"Splitting install.wim of {iso.FileName}", show: false);
+                temp = MakeTemp((long)(iso.WimBytes * 1.05) + Format.MiB * 1024);
+                Say($"    Splitting install.wim ({Format.Size(iso.WimBytes)}) into FAT32-sized parts...");
+                SetActivity($"Splitting the Windows image ({what})", false, "DISM is splitting install.wim into FAT32-sized parts");
+                extra.AddRange(Split(wim, temp, ct));
+                onStick = iso.ContentBytes - iso.WimBytes + extra.Sum(f => new FileInfo(f).Length);
+            }
+            else if (iso.NeedsEsdConvert)
+            {
+                // An .esd can't be split, so the editions to keep are converted to .wim, then split
+                Step($"Converting install.esd of {iso.FileName} to install.wim", show: false);
+                temp = MakeTemp((long)(iso.EsdBytes * IsoImage.EsdToWimGrowth * 2) + Format.MiB * 1024);
+                string tempWim = Path.Combine(temp, "install.wim");
+                var keep = iso.KeptEditions;
+                Say($"    install.esd ({Format.Size(iso.EsdBytes)}) is too big for FAT32 and can't be split, so it is converted " +
+                    $"to install.wim first, keeping {keep.Count} of {iso.Editions.Count} editions: {string.Join(", ", keep.Select(k => k.Name))}.");
+                for (int n = 0; n < keep.Count; n++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Say($"    Converting edition {n + 1} of {keep.Count}: {keep[n].Name}");
+                    SetActivity($"Converting the Windows image ({what})", false, $"Edition {n + 1} of {keep.Count}: {keep[n].Name}");
+                    RunDism($"/Export-Image /SourceImageFile:\"{esd}\" /SourceIndex:{keep[n].Index} " +
+                            $"/DestinationImageFile:\"{tempWim}\" /Compress:fast", ct);
+                }
+                long wimBytes = new FileInfo(tempWim).Length;
+                Say($"    Converted install.wim: {Format.Size(wimBytes)}");
+                if (wimBytes >= Format.Fat32MaxFile)
+                {
+                    Say("    Splitting it into FAT32-sized parts...");
+                    SetActivity($"Splitting the Windows image ({what})", false, "DISM is splitting install.wim into FAT32-sized parts");
+                    extra.AddRange(Split(tempWim, temp, ct));
+                }
+                else extra.Add(tempWim);
+                onStick = iso.ContentBytes - iso.EsdBytes + extra.Sum(f => new FileInfo(f).Length);
+            }
+
+            // Progress now uses the real size instead of the estimate
+            totalWork = Math.Max(1, totalWork + (onStick - iso.OnStickBytes) * 2);
+            long needed = Layout.PartitionBytes(onStick);
+            ct.ThrowIfCancellationRequested();
+
+            // ---- b. Its partition
+            Step($"Creating the partition for {iso.FileName} (label {label}, {Format.Size(needed)})", show: false);
+            SetActivity($"Preparing {what}", false, "Creating its partition");
+            var old = e.IsReplace
+                ? DiskService.GetPartitions(disk).FirstOrDefault(p => p.Guid.Equals(e.Existing!.PartitionGuid, StringComparison.OrdinalIgnoreCase))
+                : null;
+            PartInfo part;
+            if (old != null && old.Size >= needed)
+            {
+                touchedOld = true;
+                part = DiskService.Reformat(disk, old.Guid, label);
+            }
+            else
+            {
+                if (old != null)
+                {
+                    touchedOld = true;
+                    Say("    The new ISO needs more room than the old one had, so the old partition is removed.");
+                    DiskService.RemovePartition(disk, old.Guid);
+                }
+                var free = Layout.FreeExtents(plan.Disk.SizeBytes, DiskService.GetPartitions(disk).Select(p => (p.Offset, p.Size)));
+                long off = Layout.Take(free, needed)
+                    ?? throw new InvalidOperationException($"Not enough free space on the stick for {iso.FileName}: it needs {Format.Size(needed)}, " +
+                                                           $"the largest free space is {Format.Size(Layout.Largest(free))}.");
+                part = DiskService.CreateFat32(disk, off, needed, label);
+            }
+            created = part;
+            string target = part.Letter + @":\";
+
+            // ---- c. Copy
+            Step($"Copying the files of {iso.FileName} to the stick", show: false);
+            SetActivity($"Copying {what}", true);
+            long baseWork = workDone;
+            itemBase = baseWork;
+            itemTotal = onStick;
+            var copier = new FileCopier();
+            copier.Progress += b => Report(baseWork + b, totalWork);
+            copier.FileStarted += f => SetDetail(Path.GetRelativePath(target, f));
+            int patched = 0;
+            bool labelChanged = !string.IsNullOrEmpty(iso.VolumeLabel) && iso.VolumeLabel != label;
+            if (labelChanged)
+            {
+                copier.Patch = (file, data) =>
+                {
+                    var r = FileCopier.ReplaceLabel(file, data, iso.VolumeLabel, label);
+                    if (r != null) { patched++; Say($"    Updated the volume label in {Path.GetFileName(file)}"); }
+                    return r;
+                };
+            }
+            foreach (var file in new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                // A Windows install image over 4 GB was prepared above instead
+                if (iso.NeedsWimSplit && file.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)) continue;
+                if (iso.NeedsEsdConvert && file.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase)) continue;
+                copier.Copy(file.FullName, Path.Combine(target, Path.GetRelativePath(src, file.FullName)), ct);
+            }
+            foreach (var f in extra.OrderBy(f => Path.GetFileName(f).Length).ThenBy(f => f))
+                copier.Copy(f, Path.Combine(target, "sources", Path.GetFileName(f)), ct);
+            // Marker file the boot menu uses to find this partition
+            copier.WriteBytes(Path.Combine(target, ".mbusb", e.Id), Encoding.UTF8.GetBytes(GrubConfig.CleanName(e.MenuName)));
+            workDone += onStick;
+
+            if (labelChanged)
+            {
+                Say($"    Volume label: {label} (the ISO's own label \"{iso.VolumeLabel}\" doesn't fit FAT32)");
+                if (patched == 0 && !iso.IsWindows)
+                    Say("    WARNING: no boot config mentioned the old label. If this ISO looks for its label, it may not boot.");
+            }
+
+            // ---- d. Read it back
+            Step($"Checking what was written for {iso.FileName} (reading it back from the stick)", show: false);
+            Say("    Checking what was written...");
+            SetActivity($"Checking {what}", false, "Saving everything to the stick first");
+            DiskService.Flush(new[] { part.Letter });
+            long verifyBase = workDone;
+            itemBase = verifyBase;
+            itemTotal = copier.Written.Sum(w => w.Length);
+            SetActivity($"Checking {what} (reading it back from the stick)", true);
+            var bad = FileCopier.Verify(copier.Written, b => Report(verifyBase + b, totalWork), Say,
+                f => SetDetail(Path.GetRelativePath(target, f)), ct);
+            workDone += onStick;
+            if (bad.Count > 0)
+                throw new InvalidOperationException(
+                    $"{bad.Count} file(s) read back from the USB drive don't match what was written " +
+                    $"(first: {bad[0]}). The USB drive may be faulty.");
+            Say($"    Verified {copier.Written.Count} files.");
+
+            complete = true;
+            return new StickEntry
+            {
+                Id = e.Id,
+                MenuName = GrubConfig.CleanName(e.MenuName),
+                IsoFileName = iso.FileName,
+                IsoSha256 = iso.Sha256,
+                HashStatus = iso.HashStatus,
+                HashSource = iso.ExpectedSource,
+                IsWindows = iso.IsWindows,
+                Editions = iso.NeedsEsdConvert ? iso.KeptEditions.Select(k => k.Name).ToList() : new(),
+                OriginalLabel = iso.VolumeLabel,
+                FatLabel = label,
+                PartitionGuid = part.Guid,
+                PartitionBytes = part.Size,
+                ContentBytes = onStick,
+                WrittenUtc = DateTime.UtcNow,
+            };
+        }
+        finally
+        {
+            IsoService.Dismount(iso.Path);
+            if (temp != null) try { Directory.Delete(temp, true); } catch { /* temp clean-up only */ }
+            if (!complete)
+            {
+                if (created != null)
+                {
+                    try
+                    {
+                        DiskService.RemovePartition(disk, created.Guid);
+                        Say("    Removed the unfinished partition, so its space is free again.");
+                    }
+                    catch (Exception ex) { Say("    (Couldn't remove the unfinished partition: " + ex.Message + ")"); }
+                }
+                if (e.IsReplace && !touchedOld) restoreOnExit.Add((e.Id, e.Existing!));
+            }
         }
     }
 
@@ -291,103 +470,6 @@ public class Applier
         _ => "not checked (no expected hash given)",
     };
 
-    List<WrittenFile> WriteIso(PlanEntry e, IsoImage iso, string target, string label, string what, Action<long> progress)
-    {
-        var copier = new FileCopier();
-        copier.Progress += progress;
-        copier.FileStarted += f => SetDetail(Path.GetRelativePath(target, f));
-        int patched = 0;
-        bool labelChanged = !string.IsNullOrEmpty(iso.VolumeLabel) && iso.VolumeLabel != label;
-        if (labelChanged)
-        {
-            copier.Patch = (src, data) =>
-            {
-                var r = FileCopier.ReplaceLabel(src, data, iso.VolumeLabel, label);
-                if (r != null)
-                {
-                    patched++;
-                    Say($"    Updated the volume label in {Path.GetFileName(src)}");
-                }
-                return r;
-            };
-        }
-
-        Step($"Mounting {iso.FileName}", show: false);
-        SetActivity($"Preparing {what}", false, "Opening the ISO");
-        string src = IsoService.Mount(iso.Path);
-        string? temp = null;
-        try
-        {
-            string wim = Path.Combine(src, @"sources\install.wim");
-            string esd = Path.Combine(src, @"sources\install.esd");
-            Step($"Copying the files of {iso.FileName} to the stick", show: false);
-            SetActivity($"Copying {what}", true);
-            foreach (var file in new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories))
-            {
-                // A Windows install image over 4 GB is handled below instead of copied
-                if (iso.NeedsWimSplit && file.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)) continue;
-                if (iso.NeedsEsdConvert && file.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase)) continue;
-                copier.Copy(file.FullName, Path.Combine(target, Path.GetRelativePath(src, file.FullName)));
-            }
-
-            // Everything is prepared on this PC first, then copied like any other file, so it gets verified too
-            if (iso.NeedsWimSplit)
-            {
-                Step($"Splitting install.wim of {iso.FileName}", show: false);
-                temp = MakeTemp((long)(iso.WimBytes * 1.05) + Format.MiB * 1024);
-                Say($"    Splitting install.wim ({Format.Size(iso.WimBytes)}) into FAT32-sized parts...");
-                SetActivity($"Splitting the Windows image ({what})", false, "DISM is splitting install.wim into FAT32-sized parts");
-                CopySplit(copier, wim, temp, target, () => SetActivity($"Copying {what}", true));
-            }
-            else if (iso.NeedsEsdConvert)
-            {
-                // An .esd can't be split, so convert it to .wim (every edition in it), then split that
-                Step($"Converting install.esd of {iso.FileName} to install.wim", show: false);
-                temp = MakeTemp((long)(iso.EsdBytes * IsoImage.EsdToWimGrowth * 2) + Format.MiB * 1024);
-                string tempWim = Path.Combine(temp, "install.wim");
-                var editions = WindowsEditions(esd);
-                Say($"    install.esd ({Format.Size(iso.EsdBytes)}) is too big for FAT32 and can't be split, so it is " +
-                    $"converted to install.wim first ({editions.Count} editions). This can take 10-30 minutes.");
-                for (int n = 0; n < editions.Count; n++)
-                {
-                    Say($"    Converting edition {n + 1} of {editions.Count}: {editions[n].Name}");
-                    SetActivity($"Converting the Windows image ({what})", false,
-                        $"Edition {n + 1} of {editions.Count}: {editions[n].Name}");
-                    RunDism($"/Export-Image /SourceImageFile:\"{esd}\" /SourceIndex:{editions[n].Index} " +
-                            $"/DestinationImageFile:\"{tempWim}\" /Compress:max");
-                }
-                long wimBytes = new FileInfo(tempWim).Length;
-                if (wimBytes >= Format.Fat32MaxFile)
-                {
-                    Say($"    Splitting the converted install.wim ({Format.Size(wimBytes)}) into FAT32-sized parts...");
-                    SetActivity($"Splitting the Windows image ({what})", false, "DISM is splitting install.wim into FAT32-sized parts");
-                    CopySplit(copier, tempWim, temp, target, () => SetActivity($"Copying {what}", true));
-                }
-                else
-                {
-                    SetActivity($"Copying {what}", true);
-                    copier.Copy(tempWim, Path.Combine(target, "sources", "install.wim"));
-                }
-            }
-        }
-        finally
-        {
-            IsoService.Dismount(iso.Path);
-            if (temp != null) try { Directory.Delete(temp, true); } catch { /* temp clean-up only */ }
-        }
-
-        // Marker file the boot menu uses to find this partition
-        copier.WriteBytes(Path.Combine(target, ".mbusb", e.Id), Encoding.UTF8.GetBytes(GrubConfig.CleanName(e.MenuName)));
-
-        if (labelChanged)
-        {
-            Say($"    Volume label: {label} (the ISO's own label \"{iso.VolumeLabel}\" doesn't fit FAT32)");
-            if (patched == 0 && !iso.IsWindows)
-                Say("    WARNING: no boot config mentioned the old label. If this ISO looks for its label, it may not boot.");
-        }
-        return copier.Written;
-    }
-
     /// <summary>A temporary folder on this PC, after checking there's room for the work.</summary>
     static string MakeTemp(long needBytes)
     {
@@ -402,35 +484,19 @@ public class Applier
         return temp;
     }
 
-    /// <summary>Splits a .wim into install.swm, install2.swm, ... in temp, then copies them to the stick.</summary>
-    static void CopySplit(FileCopier copier, string wim, string temp, string target, Action beforeCopy)
+    /// <summary>Splits a .wim into install.swm, install2.swm, ... in temp and returns their paths.</summary>
+    static List<string> Split(string wim, string temp, CancellationToken ct)
     {
         string swmDir = Path.Combine(temp, "swm");
         Directory.CreateDirectory(swmDir);
-        RunDism($"/Split-Image /ImageFile:\"{wim}\" /SWMFile:\"{Path.Combine(swmDir, "install.swm")}\" /FileSize:{SwmPartMiB}");
-        // A converted .wim is no longer needed once split; free the space before copying
+        RunDism($"/Split-Image /ImageFile:\"{wim}\" /SWMFile:\"{Path.Combine(swmDir, "install.swm")}\" /FileSize:{SwmPartMiB}", ct);
+        // A converted .wim is no longer needed once split; free the space
         if (wim.StartsWith(temp, StringComparison.OrdinalIgnoreCase)) File.Delete(wim);
-        beforeCopy();
-        foreach (var part in Directory.GetFiles(swmDir, "install*.swm").OrderBy(p => p.Length).ThenBy(p => p))
-            copier.Copy(part, Path.Combine(target, "sources", Path.GetFileName(part)));
+        return Directory.GetFiles(swmDir, "install*.swm").ToList();
     }
 
-    /// <summary>The editions (image index and name) in a Windows install image.</summary>
-    static List<(int Index, string Name)> WindowsEditions(string imagePath)
-    {
-        string text = PowerShellRunner.Run(
-            $"Get-WindowsImage -ImagePath {PowerShellRunner.Quote(imagePath)} | ForEach-Object {{ \"$($_.ImageIndex)|$($_.ImageName)\" }}");
-        var list = new List<(int, string)>();
-        foreach (var line in text.Split('\n'))
-        {
-            var parts = line.Trim().Split('|', 2);
-            if (parts.Length == 2 && int.TryParse(parts[0], out int idx)) list.Add((idx, parts[1]));
-        }
-        if (list.Count == 0) throw new InvalidOperationException("Couldn't read the editions in install.esd.");
-        return list;
-    }
-
-    static void RunDism(string args)
+    /// <summary>Runs DISM. If the build is cancelled, DISM is stopped and the step ends straight away.</summary>
+    static void RunDism(string args, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
         {
@@ -443,9 +509,17 @@ public class Applier
         };
         var sw = Stopwatch.StartNew();
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start DISM.");
+        var outTask = p.StandardOutput.ReadToEndAsync();
         var errTask = p.StandardError.ReadToEndAsync();
-        string output = p.StandardOutput.ReadToEnd();
+        while (!p.WaitForExit(500))
+        {
+            if (!ct.IsCancellationRequested) continue;
+            try { p.Kill(entireProcessTree: true); p.WaitForExit(15000); } catch { /* already gone */ }
+            ToolTrace.Record("DISM", args + " (stopped: build cancelled)", -1, sw.Elapsed);
+            ct.ThrowIfCancellationRequested();
+        }
         p.WaitForExit();
+        string output = outTask.Result;
         ToolTrace.Record("DISM", args, p.ExitCode, sw.Elapsed);
         if (p.ExitCode != 0)
         {
@@ -544,7 +618,10 @@ public class Applier
                           $"    {iso.TypeText}, files {iso.ContentBytes:N0} bytes, label \"{iso.VolumeLabel}\"" +
                           (iso.WimBytes > 0 ? $", install.wim {iso.WimBytes:N0}" : "") +
                           (iso.EsdBytes > 0 ? $", install.esd {iso.EsdBytes:N0}" : "") +
-                          $", SHA-256 {Format.Hash(iso.HashStatus).ToLowerInvariant()}\r\n");
+                          $", SHA-256 {Format.Hash(iso.HashStatus).ToLowerInvariant()}\r\n" +
+                          (iso.NeedsEsdConvert && iso.Editions.Count > 0
+                              ? $"    Windows editions kept ({iso.KeepEditions.Count} of {iso.Editions.Count}): {string.Join(", ", iso.KeptEditions.Select(k => k.Name))}\r\n"
+                              : ""));
         }
         try
         {
@@ -569,9 +646,9 @@ public class Applier
         lock (logText) logText.Append(sb);
     }
 
-    void SaveLog(string? bootRoot, bool ok)
+    void SaveLog(string? bootRoot, bool ok, bool cancelled)
     {
-        string name = $"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(ok ? "" : "_FAILED")}.log";
+        string name = $"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(ok ? "" : cancelled ? "_CANCELLED" : "_FAILED")}.log";
         string text;
         lock (logText) text = logText.ToString();
 

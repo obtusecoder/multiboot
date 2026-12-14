@@ -28,6 +28,8 @@ public static class CliApp
   After --add or --replace:
       --sha256 <hash>             the ISO's expected SHA-256
       --name ""<name>""             menu name (default: the ISO's file name)
+      --editions <list>           Windows ISOs with a large install.esd: editions to keep,
+                                  e.g. ""Home,Pro"" or ""all"" (default: Home and Pro)
 
   Menu options (positions count the menu AFTER the changes above):
       --move <entry> <position>   move an existing entry
@@ -35,13 +37,14 @@ public static class CliApp
       --timeout <seconds|off>     countdown before the default starts (off = wait)
 
   --yes        don't ask ""type YES to continue""
+  Ctrl+C       while building: stop at the next safe point (finished ISOs stay on the stick)
   --help       show this help
 
   An ISO's SHA-256 is also read from a checksum file next to it (.sha256, SHA256SUMS,
   *CHECKSUM). Running MultiBootUSB with no options opens the window instead.
 ";
 
-    record AddOp(string Path) { public string? Hash; public string? Name; }
+    record AddOp(string Path) { public string? Hash; public string? Name; public string? Editions; }
 
     public static int Run(string[] args)
     {
@@ -99,6 +102,10 @@ public static class CliApp
                     case "--name":
                         if (lastIso == null) throw new ArgumentException("--name must come after --add or --replace.");
                         lastIso.Name = Next("a name");
+                        break;
+                    case "--editions":
+                        if (lastIso == null) throw new ArgumentException("--editions must come after --add or --replace.");
+                        lastIso.Editions = Next("a list of editions, e.g. \"Home,Pro\"");
                         break;
                     case "--move": { int n = NextInt("an entry number"); moves.Add((n, NextInt("a position"))); break; }
                     case "--default": defaultPos = NextInt("a menu position"); break;
@@ -202,7 +209,32 @@ public static class CliApp
                     : "";
                 Console.WriteLine($"    {s.Percent}%{extra}");
             };
-            applier.Apply(plan);
+            // Ctrl+C stops at the next safe point instead of killing the program mid-write
+            using var cts = new CancellationTokenSource();
+            ConsoleCancelEventHandler onCancel = (_, ev) =>
+            {
+                ev.Cancel = true;
+                if (!cts.IsCancellationRequested)
+                {
+                    Console.WriteLine("Cancelling: stopping at the next safe point...");
+                    cts.Cancel();
+                }
+            };
+            Console.CancelKeyPress += onCancel;
+            try
+            {
+                applier.Apply(plan, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine("Cancelled. ISOs that had finished are on the stick; the one in progress was removed.");
+                if (applier.LogFilePath != null) Console.WriteLine($"Log: {applier.LogFilePath}");
+                return 2;
+            }
+            finally
+            {
+                Console.CancelKeyPress -= onCancel;
+            }
             return 0;
         }
         catch (Exception ex)
@@ -224,6 +256,12 @@ public static class CliApp
         Console.WriteLine($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" +
                           (iso.NeedsWimSplit ? ", install.wim will be split" : "") +
                           (iso.NeedsEsdConvert ? ", install.esd will be converted to .wim and split (adds 10-30 minutes)" : ""));
+        if (iso.NeedsEsdConvert && iso.Editions.Count > 0)
+        {
+            if (op.Editions != null) iso.KeepEditions = PickEditions(iso.Editions, op.Editions);
+            Console.WriteLine($"    Windows editions kept ({iso.KeepEditions.Count} of {iso.Editions.Count}): " +
+                              string.Join(", ", iso.KeptEditions.Select(k => k.Name)));
+        }
         Console.WriteLine(iso.HashStatus switch
         {
             HashStatus.Verified => $"    SHA-256 matches {iso.ExpectedSource}",
@@ -231,6 +269,26 @@ public static class CliApp
             _ => "    SHA-256 not checked: no expected hash (use --sha256, or put a checksum file next to the ISO)",
         });
         return iso;
+    }
+
+    /// <summary>"Home,Pro" (names, matched as whole words), "6,8" (image indexes) or "all".</summary>
+    static HashSet<int> PickEditions(List<WindowsEdition> editions, string spec)
+    {
+        if (spec.Trim().Equals("all", StringComparison.OrdinalIgnoreCase)) return editions.Select(e => e.Index).ToHashSet();
+        var keep = new HashSet<int>();
+        foreach (var raw in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (int.TryParse(raw, out int idx) && editions.Any(e => e.Index == idx)) { keep.Add(idx); continue; }
+            // "Pro" means the edition called exactly "Windows NN Pro", not "Pro N" or "Pro Education"
+            var match = editions.Where(e => System.Text.RegularExpressions.Regex.IsMatch(e.Name,
+                $@"^Windows \d+ {System.Text.RegularExpressions.Regex.Escape(raw)}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                || e.Name.Equals(raw, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (match.Count == 0)
+                throw new ArgumentException($"No edition called \"{raw}\". This ISO has: {string.Join(", ", editions.Select(e => e.Name))}");
+            foreach (var m in match) keep.Add(m.Index);
+        }
+        if (keep.Count == 0) throw new ArgumentException("--editions must name at least one edition.");
+        return keep;
     }
 
     static void PrintStick(StickManifest m)
@@ -242,6 +300,7 @@ public static class CliApp
             string def = e.Id == (m.DefaultEntryId ?? m.Entries[0].Id) ? " (default)" : "";
             Console.WriteLine($"  {i + 1}. {e.MenuName}{def}");
             Console.WriteLine($"       {e.IsoFileName}, {Format.Size(e.ContentBytes)}, SHA-256 {Format.Hash(e.HashStatus).ToLowerInvariant()}");
+            if (e.Editions.Count > 0) Console.WriteLine($"       Windows editions: {string.Join(", ", e.Editions)}");
         }
         Console.WriteLine(m.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off (waits for a choice)");
     }

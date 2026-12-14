@@ -14,6 +14,9 @@ Run `MultiBootUSB.exe` (it asks for admin rights) and pick the USB drive.
 - **Existing MultiBoot stick:** its ISOs are listed. Change what you need and click **Apply changes**.
   **Erase and start again** builds a new stick instead.
 
+While building, **Cancel build** stops at the next safe point: finished ISOs stay on the stick
+and in its menu, and the unfinished one is removed so its space is free again.
+
 In the list: **Add ISO**, **Replace** (e.g. a newer Ubuntu; **Undo replace** cancels it), **Remove**,
 **Rename** (or F2), **Move up / down** (the boot menu order), and **Set SHA-256**.
 Below it: the **default entry**, and an optional countdown before it starts.
@@ -82,8 +85,10 @@ Unsigned boot files are refused.
   everything that was finished.
 - Windows ISOs: an `install.wim` over 4 GB is split into `install.swm` parts with DISM (built into
   Windows). Windows Setup reads split images automatically. Newer ISOs with an `install.esd` over
-  4 GB (e.g. Windows 11 26H2) have it converted to `install.wim` first (every edition kept), then
-  split. That needs free space on the PC of about 3 times the .esd size and takes 10-30 minutes.
+  4 GB (e.g. Windows 11 26H2) have it converted to `install.wim` first, then split. Only the editions
+  you choose are kept (**Editions...**; Home and Pro to start with), which makes this much faster;
+  Windows Setup then offers only those editions. Converting needs free space on the PC of about
+  4 times the .esd size while it runs.
 - FAT32 labels are at most 11 capital letters, so spaces, dots and symbols are left out
   ("Ubuntu 26.04.1 L" becomes UBUNTU26041). Linux ISOs that find their files by label (e.g.
   Fedora) have the label updated in their boot config files on the stick.

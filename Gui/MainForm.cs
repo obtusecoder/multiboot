@@ -26,6 +26,9 @@ public class MainForm : Form
     readonly Button upButton = new() { Text = "Move up", AutoSize = true };
     readonly Button downButton = new() { Text = "Move down", AutoSize = true };
     readonly Button hashButton = new() { Text = "Set SHA-256...", AutoSize = true };
+    readonly Button editionsButton = new() { Text = "Editions...", AutoSize = true };
+    readonly Button cancelButton = new() { Text = "Cancel build", AutoSize = true, Visible = false };
+    CancellationTokenSource? cancelSource;
 
     // --- menu options
     readonly ComboBox defaultBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
@@ -120,7 +123,7 @@ public class MainForm : Form
         Row(list, SizeType.Percent, 55);
 
         var editRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton });
+        editRow.Controls.AddRange(new Control[] { addButton, replaceButton, removeButton, renameButton, upButton, downButton, hashButton, editionsButton });
         Row(editRow);
 
         var menuRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
@@ -134,7 +137,7 @@ public class MainForm : Form
 
         var runRow = new Panel { Dock = DockStyle.Top, Height = applyButton.PreferredSize.Height + 10 };
         var runButtons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        runButtons.Controls.AddRange(new Control[] { applyButton, cliButton });
+        runButtons.Controls.AddRange(new Control[] { applyButton, cancelButton, cliButton });
         runRow.Controls.Add(runButtons);
         Row(runRow);
         Row(progress);
@@ -163,6 +166,8 @@ public class MainForm : Form
         upButton.Click += (_, _) => MoveSelected(-1);
         downButton.Click += (_, _) => MoveSelected(+1);
         hashButton.Click += (_, _) => SetHash();
+        editionsButton.Click += (_, _) => ChooseEditions();
+        cancelButton.Click += (_, _) => CancelBuild();
         list.SelectedIndexChanged += (_, _) => UpdateButtons();
         list.BeforeLabelEdit += (_, e) => e.CancelEdit = busy;
         list.AfterLabelEdit += OnRenamed;
@@ -431,6 +436,9 @@ public class MainForm : Form
                     break;
                 default: Log("    SHA-256 not checked: no checksum file found. Use Set SHA-256 to paste the published hash."); break;
             }
+            if (iso.NeedsEsdConvert && iso.Editions.Count > 0)
+                Log($"    Windows editions kept: {string.Join(", ", iso.KeptEditions.Select(k => k.Name))} " +
+                    $"({iso.KeepEditions.Count} of {iso.Editions.Count}; use Editions... to change)");
             return iso;
         }
         catch (Exception ex)
@@ -473,7 +481,9 @@ public class MainForm : Form
                     var e = plan.Entries[i];
                     var item = new ListViewItem(new[]
                     {
-                        e.MenuName, e.StatusText, e.HashText, e.SizeText,
+                        e.MenuName,
+                        e.NewIso?.EditionsText is { Length: > 0 } ed ? $"{e.StatusText} · {ed}" : e.StatusText,
+                        e.HashText, e.SizeText,
                         e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {e.NewIso!.Path}" : e.FileText,
                     }) { Tag = e };
                     if (e.NeedsWrite && e.NewIso!.HashStatus == HashStatus.Mismatch) item.ForeColor = Color.Firebrick;
@@ -523,6 +533,7 @@ public class MainForm : Form
         upButton.Enabled = have && e != null && plan!.Entries.IndexOf(e) > 0;
         downButton.Enabled = have && e != null && plan!.Entries.IndexOf(e) < plan.Entries.Count - 1;
         hashButton.Enabled = have && e?.NewIso != null;
+        editionsButton.Enabled = have && e?.NewIso is { NeedsEsdConvert: true, Editions.Count: > 0 };
         countdownSeconds.Enabled = !busy && countdownCheck.Checked;
         freshButton.Visible = plan is { Fresh: false };
         freshButton.Enabled = !busy;
@@ -591,13 +602,27 @@ public class MainForm : Form
         buildClock.Restart();
         activityClock.Restart();
         statusTimer.Start();
-        bool finished = false;
+        bool finished = false, wasCancelled = false;
+        cancelSource = new CancellationTokenSource();
+        var token = cancelSource.Token;
+        cancelButton.Text = "Cancel build";
+        cancelButton.Enabled = true;
+        cancelButton.Visible = true;
+        applyButton.Visible = false;
         try
         {
-            await Task.Run(() => applier.Apply(thePlan));
+            await Task.Run(() => applier.Apply(thePlan, token));
             finished = true;
             MessageBox.Show(this, "The USB drive is ready.\n\nEject it safely before removing it.", Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (OperationCanceledException)
+        {
+            wasCancelled = true;
+            string where = applier.LogFilePath != null ? $"\n\nThe log is saved here:\n{applier.LogFilePath}" : "";
+            MessageBox.Show(this, "The build was cancelled.\n\nISOs that had finished are on the stick and in its menu. " +
+                "The one in progress was removed, so its space is free again." + where,
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
@@ -615,7 +640,11 @@ public class MainForm : Form
         {
             statusTimer.Stop();
             buildClock.Stop();
-            activityLabel.Text = finished ? "Finished" : $"Stopped: {lastStatus?.Activity}";
+            cancelSource?.Dispose();
+            cancelSource = null;
+            cancelButton.Visible = false;
+            applyButton.Visible = true;
+            activityLabel.Text = finished ? "Finished" : wasCancelled ? "Cancelled" : $"Stopped: {lastStatus?.Activity}";
             statsLabel.Text = $"{(finished ? "Took" : "After")} {SpeedMeter.Clock(buildClock.Elapsed)}";
             SetBusy(false);
             OpenSelectedDisk();   // show what's on the stick now
@@ -659,6 +688,73 @@ public class MainForm : Form
         parts.Add($"{s.Percent}% overall");
         parts.Add($"{SpeedMeter.Clock(buildClock.Elapsed)} elapsed");
         statsLabel.Text = string.Join("  ·  ", parts);
+    }
+
+    void CancelBuild()
+    {
+        if (cancelSource == null || cancelSource.IsCancellationRequested) return;
+        if (MessageBox.Show(this,
+                "Stop the build?\n\nISOs that have finished stay on the stick and in its menu. The one in progress is " +
+                "stopped and its partition removed.",
+                "Cancel build?", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        cancelSource.Cancel();
+        cancelButton.Enabled = false;
+        cancelButton.Text = "Stopping...";
+        Log("Cancelling: stopping at the next safe point...");
+    }
+
+    /// <summary>Lets the user pick which Windows editions to keep when install.esd is converted.</summary>
+    void ChooseEditions()
+    {
+        if (Selected?.NewIso is not IsoImage iso || iso.Editions.Count == 0) return;
+        using var form = new Form
+        {
+            Text = "Windows editions to keep",
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false,
+            Font = Font, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12),
+        };
+        var layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill };
+        var intro = new Label
+        {
+            AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(0, 0, 0, 8),
+            Text = $"{iso.FileName} has {iso.Editions.Count} editions. Each one kept adds time to the build. " +
+                   "Windows Setup will only offer the editions kept here.",
+        };
+        var box = new CheckedListBox { CheckOnClick = true, Width = 440, Height = Math.Min(360, 22 * iso.Editions.Count + 8) };
+        foreach (var ed in iso.Editions) box.Items.Add(ed.Name, iso.KeepEditions.Contains(ed.Index));
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
+        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var homePro = new Button { Text = "Home and Pro", AutoSize = true };
+        var all = new Button { Text = "All", AutoSize = true };
+        homePro.Click += (_, _) =>
+        {
+            var def = IsoImage.DefaultEditions(iso.Editions);
+            for (int i = 0; i < iso.Editions.Count; i++) box.SetItemChecked(i, def.Contains(iso.Editions[i].Index));
+        };
+        all.Click += (_, _) => { for (int i = 0; i < box.Items.Count; i++) box.SetItemChecked(i, true); };
+        buttons.Controls.AddRange(new Control[] { cancel, ok, all, homePro });
+        layout.Controls.AddRange(new Control[] { intro, box, buttons });
+        form.Controls.Add(layout);
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+
+        while (form.ShowDialog(this) == DialogResult.OK)
+        {
+            var keep = box.CheckedIndices.Cast<int>().Select(i => iso.Editions[i].Index).ToHashSet();
+            if (keep.Count == 0)
+            {
+                MessageBox.Show(this, "Keep at least one edition.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                continue;
+            }
+            iso.KeepEditions = keep;
+            Log($"{iso.FileName}: keeping {string.Join(", ", iso.KeptEditions.Select(k => k.Name))}");
+            RefreshAll(Selected);
+            break;
+        }
     }
 
     void OpenCommandLine()
