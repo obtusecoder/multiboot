@@ -28,6 +28,7 @@ public class PlanEntry
 public class SpacePlan
 {
     public long? BootOffset { get; set; }
+    public long? ToolsOffset { get; set; }   // set when a tools partition is created or recreated
     public Dictionary<string, long> NewOffsets { get; } = new();   // entry id -> offset
     public HashSet<string> InPlace { get; } = new();               // replaced inside their current partition
     public List<string> Errors { get; } = new();
@@ -52,6 +53,23 @@ public class StickPlan
     public List<StickEntry> Removed { get; } = new();
     public int? TimeoutSeconds { get; set; }
     public string MenuTitle { get; set; } = StickManifest.DefaultMenuTitle;
+
+    /// <summary>Wanted size of the tools partition; 0 = none.</summary>
+    public long ToolsBytes { get; set; }
+
+    /// <summary>The tools partition on the stick now (null if none).</summary>
+    public PartInfo? ExistingTools =>
+        Opened?.Manifest.ToolsPartitionGuid is string g
+            ? Opened.Partitions.FirstOrDefault(p => p.Guid.Equals(g, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+    /// <summary>Space the files on the existing tools partition use (0 if none).</summary>
+    public long ToolsUsedBytes => Opened?.ToolsUsedBytes ?? 0;
+
+    /// <summary>True when the tools partition is being created, resized or removed.</summary>
+    public bool ToolsChanged => Layout.RoundUp(ToolsBytes) != (ExistingTools?.Size ?? 0);
+
+    public const long MinToolsBytes = 512 * Format.MiB;
     public string? DefaultEntryId { get; set; }
 
     public static StickPlan NewStick(UsbDisk disk) => new() { Disk = disk, Fresh = true };
@@ -63,6 +81,7 @@ public class StickPlan
             plan.Entries.Add(new PlanEntry { Id = e.Id, MenuName = e.MenuName, Existing = e });
         plan.TimeoutSeconds = stick.Manifest.TimeoutSeconds;
         plan.MenuTitle = string.IsNullOrWhiteSpace(stick.Manifest.MenuTitle) ? StickManifest.DefaultMenuTitle : stick.Manifest.MenuTitle;
+        plan.ToolsBytes = plan.ExistingTools?.Size ?? 0;
         plan.DefaultEntryId = stick.Manifest.DefaultEntryId;
         return plan;
     }
@@ -117,12 +136,13 @@ public class StickPlan
     {
         get
         {
-            if (Fresh) return Entries.Count > 0;
+            if (Fresh) return Entries.Count > 0 || ToolsBytes > 0;
             var m = Opened!.Manifest;
             if (Removed.Count > 0 || Entries.Any(e => e.NeedsWrite)) return true;
             if (!Entries.Select(e => e.Id).SequenceEqual(m.Entries.Select(e => e.Id))) return true;
             if (Entries.Any(e => e.MenuName != e.Existing!.MenuName)) return true;
             if (GrubConfig.CleanTitle(MenuTitle) != GrubConfig.CleanTitle(m.MenuTitle)) return true;
+            if (ToolsChanged) return true;
             return TimeoutSeconds != m.TimeoutSeconds || EffectiveDefault != (m.DefaultEntryId ?? m.Entries.FirstOrDefault()?.Id);
         }
     }
@@ -160,6 +180,9 @@ public class StickPlan
             requests.Add(e);
         }
 
+        // A tools partition that changes size is recreated at the end (its files are moved via this PC)
+        if (!Fresh && ExistingTools != null && ToolsChanged) dropping.Add(ExistingTools.Guid);
+
         var stay = parts.Where(p => !dropping.Contains(p.Guid)).Select(p => (p.Offset, p.Size));
         var free = Layout.FreeExtents(Disk.SizeBytes, stay);
 
@@ -167,6 +190,16 @@ public class StickPlan
         {
             sp.BootOffset = Layout.Take(free, BootPartitionMiB * Format.MiB);
             if (sp.BootOffset == null) sp.Errors.Add("The USB drive is too small.");
+        }
+
+        // Tools partition first, at the very end, so the ISOs fill from the start
+        long tools = Layout.RoundUp(ToolsBytes);
+        if (tools > 0 && (Fresh || ToolsChanged))
+        {
+            sp.ToolsOffset = Layout.TakeEnd(free, tools, Disk.SizeBytes);
+            if (sp.ToolsOffset == null)
+                sp.Errors.Add($"Not enough room at the end of the stick for a {Format.Size(tools)} tools partition " +
+                              $"(there's {Format.Size(Layout.TailFree(free, Disk.SizeBytes))}). Make it smaller.");
         }
 
         foreach (var e in requests)
@@ -180,6 +213,58 @@ public class StickPlan
         }
         sp.FreeAfter = free;
         return sp;
+    }
+
+    /// <summary>
+    /// The biggest tools partition possible with the ISOs in this plan (they fill from the start,
+    /// the tools partition takes what's left at the end).
+    /// </summary>
+    public long MaxToolsBytes()
+    {
+        long keep = ToolsBytes;
+        ToolsBytes = 0;
+        try
+        {
+            var sp = PlanSpace();
+            // An existing tools partition is dropped when ToolsBytes = 0; its space counts as free
+            return Math.Max(0, Layout.TailFree(sp.FreeAfter, Disk.SizeBytes) / Format.MiB * Format.MiB);
+        }
+        finally { ToolsBytes = keep; }
+    }
+
+    /// <summary>One coloured block of the partition map: the stick as it will be after the changes.</summary>
+    public record MapBlock(long Offset, long Size, string Name, string Kind);   // Kind: boot, iso, new, tools, free, other
+
+    public List<MapBlock> Preview()
+    {
+        var sp = PlanSpace();
+        var blocks = new List<MapBlock>();
+        var parts = Fresh ? new List<PartInfo>() : Opened!.Partitions;
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!Fresh)
+        {
+            names[Opened!.BootPartition.Guid] = "Boot menu";
+            foreach (var e in Entries.Where(e => e.Existing != null)) names[e.Existing!.PartitionGuid] = GrubConfig.CleanName(e.MenuName);
+        }
+        var dropping = new HashSet<string>(Removed.Select(r => r.PartitionGuid), StringComparer.OrdinalIgnoreCase);
+        foreach (var e in Entries.Where(e => e.IsReplace && !sp.InPlace.Contains(e.Id))) dropping.Add(e.Existing!.PartitionGuid);
+        if (!Fresh && ExistingTools != null && ToolsChanged) dropping.Add(ExistingTools.Guid);
+
+        foreach (var p in parts.Where(p => !dropping.Contains(p.Guid)))
+        {
+            bool isTools = ExistingTools != null && p.Guid.Equals(ExistingTools.Guid, StringComparison.OrdinalIgnoreCase);
+            bool isBoot = !Fresh && p.Guid.Equals(Opened!.BootPartition.Guid, StringComparison.OrdinalIgnoreCase);
+            var inPlace = Entries.FirstOrDefault(e => e.IsReplace && sp.InPlace.Contains(e.Id) && e.Existing!.PartitionGuid.Equals(p.Guid, StringComparison.OrdinalIgnoreCase));
+            string kind = isBoot ? "boot" : isTools ? "tools" : inPlace != null ? "new" : names.ContainsKey(p.Guid) ? "iso" : "other";
+            string name = isTools ? "Tools" : inPlace != null ? GrubConfig.CleanName(inPlace.MenuName) : names.TryGetValue(p.Guid, out var n) ? n : "Windows partition";
+            blocks.Add(new MapBlock(p.Offset, p.Size, name, kind));
+        }
+        if (sp.BootOffset is long b) blocks.Add(new MapBlock(b, BootPartitionMiB * Format.MiB, "Boot menu", "boot"));
+        foreach (var e in Entries.Where(e => sp.NewOffsets.ContainsKey(e.Id)))
+            blocks.Add(new MapBlock(sp.NewOffsets[e.Id], e.NeededBytes, GrubConfig.CleanName(e.MenuName), "new"));
+        if (sp.ToolsOffset is long t) blocks.Add(new MapBlock(t, Layout.RoundUp(ToolsBytes), "Tools", "tools"));
+        foreach (var f in sp.FreeAfter) blocks.Add(new MapBlock(f.Start, f.Length, "Free", "free"));
+        return blocks.OrderBy(x => x.Offset).ToList();
     }
 
     /// <summary>
@@ -223,6 +308,10 @@ public class StickPlan
                     problems.Add($"The partition for \"{e.MenuName}\" is missing from the stick. Remove that entry or replace its ISO.");
         }
 
+        if (ToolsBytes > 0 && ToolsBytes < MinToolsBytes) problems.Add($"The tools partition must be at least {Format.Size(MinToolsBytes)}.");
+        if (!Fresh && ExistingTools != null && ToolsChanged && ToolsBytes > 0 && ToolsBytes < ToolsUsedBytes + 256 * Format.MiB)
+            problems.Add($"The files on the tools partition use {Format.Size(ToolsUsedBytes)}, so it can't be made smaller than " +
+                         $"{Format.Size(Layout.RoundUp(ToolsUsedBytes + 256 * Format.MiB))}.");
         problems.AddRange(PlanSpace().Errors);
 
         var newIsos = Entries.Where(e => e.NewIso != null).Select(e => e.NewIso!).ToList();

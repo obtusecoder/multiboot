@@ -49,6 +49,10 @@ public static class CliApp
       --default <position>        entry that starts by default
       --timeout <seconds|off>     countdown before the default starts (off = wait)
       --title ""<text>""            title at the top of the boot menu
+      --tools <GB|none|max>       tools partition (exFAT, at the end of the stick, keeps its drive
+                                  letter): its size in GB, none to remove it, or max for all the
+                                  space the ISOs leave. Files on an existing one are moved via
+                                  this PC and checked when it's resized.
 
   --yes        don't ask ""type YES to continue""
   Ctrl+C       while building: stop at the next safe point (finished ISOs stay on the stick)
@@ -79,7 +83,7 @@ public static class CliApp
 
             int? diskNo = null;
             bool fresh = false, show = false, yes = false, updateBoot = false, check = false;
-            string? title = null;
+            string? title = null, tools = null;
             var adds = new List<AddOp>();
             var removes = new List<int>();
             var replaces = new List<(int Entry, AddOp Op)>();
@@ -103,6 +107,7 @@ public static class CliApp
                     case "--update-boot": updateBoot = true; break;
                     case "--check": check = true; break;
                     case "--title": title = Next("a title"); break;
+                    case "--tools": tools = Next("a size in GB, none or max"); break;
                     case "--yes": yes = true; break;
                     case "--cli": break;
                     case "--add":
@@ -220,6 +225,7 @@ public static class CliApp
                 plan.DefaultEntryId = plan.Entries[d - 1].Id;
             }
             if (title != null) plan.MenuTitle = title;
+            if (tools != null) plan.ToolsBytes = ParseTools(plan, tools);
             if (timeout != null)
             {
                 if (timeout.Equals("off", StringComparison.OrdinalIgnoreCase)) plan.TimeoutSeconds = null;
@@ -381,6 +387,7 @@ public static class CliApp
         }
         Console.WriteLine(m.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off (waits for a choice)");
         Console.WriteLine($"Menu title: {m.MenuTitle}");
+        Console.WriteLine(m.ToolsPartitionGuid != null ? $"Tools partition: {Format.Size(m.ToolsBytes)}" : "Tools partition: none");
     }
 
     static void PrintPlan(StickPlan plan)
@@ -397,9 +404,35 @@ public static class CliApp
             Console.WriteLine($"  {i + 1}. {GrubConfig.CleanName(e.MenuName)} ({what}{def})");
         }
         Console.WriteLine(plan.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off");
+        var cur = plan.ExistingTools;
+        if (plan.ToolsChanged)
+            Console.WriteLine(plan.ToolsBytes == 0 ? $"Tools partition: REMOVED with its files ({Format.Size(plan.ToolsUsedBytes)})"
+                : cur != null ? $"Tools partition: {Format.Size(cur.Size)} -> {Format.Size(Layout.RoundUp(plan.ToolsBytes))} (files moved via this PC)"
+                : $"Tools partition: {Format.Size(Layout.RoundUp(plan.ToolsBytes))} (new, exFAT)");
+        else if (cur != null) Console.WriteLine($"Tools partition: {Format.Size(cur.Size)}, unchanged");
         var sp = plan.PlanSpace();
         Console.WriteLine($"Free space after: {Format.Size(sp.FreeAfter.Sum(f => f.Length))}");
         Console.WriteLine();
+    }
+
+    /// <summary>--tools value: a size in GB (decimals allowed), none/0, or max.</summary>
+    public static long ParseTools(StickPlan plan, string value)
+    {
+        string v = value.Trim().ToLowerInvariant();
+        if (v is "none" or "off" or "0") return 0;
+        if (v == "max")
+        {
+            long max = plan.MaxToolsBytes();
+            if (max < StickPlan.MinToolsBytes) throw new ArgumentException("--tools max: there's no room left at the end of the stick.");
+            return max;
+        }
+        if (v.EndsWith("gb")) v = v[..^2].Trim();
+        if (!double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double gb) || gb < 0)
+            throw new ArgumentException("--tools needs a size in GB (e.g. 16 or 0.5), none or max.");
+        long bytes = (long)(gb * 1024 * Format.MiB) / Format.MiB * Format.MiB;
+        // Asking for the size it already is (as shown, rounded) keeps it exactly as it is
+        if (plan.ExistingTools is PartInfo cur && Math.Abs(bytes - cur.Size) < 64 * Format.MiB) return cur.Size;
+        return bytes;
     }
 
     static int ListDisks()

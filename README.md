@@ -81,6 +81,22 @@ SHA-256 recorded when it was written (`mbusb\hashes` on the boot partition), so 
 shows up before you need it. ISOs written before version 0.4.0 have no record; replace one with the
 same ISO to enable checking it.
 
+### Tools partition
+
+**Tools partition...** adds an optional exFAT partition (label **TOOLS**) at the end of the stick for
+your own files: portable tools, drivers, documents. It keeps its drive letter, so it shows in Explorer;
+the ISOs never use its space. Pick the size with the slider (or none at all); the window shows the
+stick before and after and how much room is left for ISOs.
+
+The bar under the menu options is a map of the stick as it will be after your changes (boot menu,
+ISOs, ones being written, tools, free space). Hover a block for its name and size.
+
+Resizing it later: the files on it are copied to this PC and checked, the partition is remade at the
+new size at the end of the stick, and the files are copied back and checked. Nothing else on the stick
+is touched. If a new ISO doesn't fit but a smaller tools partition would make room, the app offers
+to walk you through this. If something fails after the old partition was removed, the copy on the PC
+is kept and the log says where.
+
 ### Logs
 
 Each build or change saves a log in the same folder as `MultiBootUSB.exe`
@@ -98,6 +114,7 @@ MultiBootUSB --disk 2 --new --add C:\ISOs\Win11.iso --add C:\ISOs\ubuntu.iso --t
 MultiBootUSB --disk 2 --show
 MultiBootUSB --disk 2 --add C:\ISOs\Fedora.iso --sha256 <hash> --name "Fedora 41"
 MultiBootUSB --disk 2 --replace 3 C:\ISOs\ubuntu-26.04.iso --remove 2
+MultiBootUSB --disk 2 --tools 16        (tools partition of 16 GB; also none or max)
 ```
 
 ### Updates
@@ -115,8 +132,9 @@ the .exe (and its logs) sits in its folder.
 |---|---|---|
 | 1 | MBUSB_BOOT | Microsoft-signed shim, Canonical-signed GRUB, the menu (`EFI\BOOT\grub.cfg`), the stick's contents (`mbusb\stick.json`), logs |
 | 2+ | from each ISO | That ISO's files, plus a marker file `\.mbusb\<entry id>` |
+| last (optional) | TOOLS | Your own files (exFAT, keeps its drive letter) |
 
-All partitions are FAT32 on a GPT disk. Each menu entry finds its partition by its marker file and
+All ISO and boot partitions are FAT32 on a GPT disk. Each menu entry finds its partition by its marker file and
 starts that ISO's own `EFI\BOOT\BOOTX64.EFI`, so Secure Boot checks the ISO's own signature.
 Unsigned boot files are refused.
 

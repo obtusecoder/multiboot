@@ -43,6 +43,9 @@ public class MainForm : Form
     readonly Button checkButton = new() { Text = "Check stick", AutoSize = true, Visible = false };
     bool checkingStick;
     readonly Label spaceLabel = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
+    readonly Button toolsButton = new() { Text = "Tools partition...", AutoSize = true };
+    readonly Label toolsLabel = new() { AutoSize = true, Margin = new Padding(6, 8, 3, 0) };
+    readonly PartitionMap map = new();
 
     // --- run
     readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
@@ -146,6 +149,11 @@ public class MainForm : Form
         menuRow.Controls.Add(new Label { Text = "Menu title:", AutoSize = true, Margin = new Padding(16, 7, 3, 0) });
         menuRow.Controls.Add(titleBox);
         Row(menuRow);
+        var toolsRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
+        toolsRow.Controls.AddRange(new Control[] { toolsButton, toolsLabel });
+        tips.SetToolTip(toolsButton, "An exFAT partition at the end of the stick for your own files and portable tools.\nChoose its size, or none, and see how the stick will be laid out.");
+        Row(toolsRow);
+        Row(map);
         Row(spaceLabel);
 
         var runRow = new Panel { Dock = DockStyle.Top, Height = applyButton.PreferredSize.Height + 10 };
@@ -174,6 +182,7 @@ public class MainForm : Form
         freshButton.Click += (_, _) => StartFresh();
         bootMenuButton.Click += (_, _) => UpdateBootMenu();
         checkButton.Click += (_, _) => CheckStick();
+        toolsButton.Click += (_, _) => ChooseTools();
         titleBox.TextChanged += (_, _) =>
         {
             if (loadingUi || plan == null) return;
@@ -373,6 +382,36 @@ public class MainForm : Form
             }
         }
         finally { SetBusy(false); RefreshAll(); }
+        OfferToolsShrink();
+    }
+
+    void ChooseTools(string? reason = null)
+    {
+        if (plan == null || busy) return;
+        using var dlg = new ToolsDialog(plan, reason);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            Log(plan.ToolsChanged
+                ? plan.ToolsBytes == 0 ? "Tools partition: none." : $"Tools partition: {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))} (made when you build or apply)."
+                : "Tools partition: unchanged.");
+        RefreshAll(Selected);
+    }
+
+    // The ISOs don't fit but a smaller tools partition would make room: walk the user through it
+    void OfferToolsShrink()
+    {
+        if (plan == null || plan.ToolsBytes == 0) return;
+        var sp = plan.PlanSpace();
+        if (sp.Errors.Count == 0 || sp.Errors.Any(e => e.Contains("tools partition", StringComparison.OrdinalIgnoreCase))) return;
+        long keep = plan.ToolsBytes;
+        plan.ToolsBytes = 0;
+        bool wouldFit = plan.PlanSpace().Errors.Count == 0;
+        plan.ToolsBytes = keep;
+        if (!wouldFit) return;
+        if (MessageBox.Show(this,
+                $"{sp.Errors[0]}\n\nA smaller tools partition would make room. Choose a new size now?" +
+                (plan.ExistingTools != null && plan.ToolsUsedBytes > 0 ? "\n\nThe files on it are kept: they're moved via this PC and checked." : ""),
+                "Not enough room", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            ChooseTools("The ISOs don't all fit. Make the tools partition smaller until the warning below goes away.");
     }
 
     async void ReplaceSelected()
@@ -397,6 +436,7 @@ public class MainForm : Form
             }
         }
         finally { SetBusy(false); RefreshAll(e); }
+        OfferToolsShrink();
     }
 
     void RemoveSelected()
@@ -608,7 +648,16 @@ public class MainForm : Form
         applyButton.Text = plan is { Fresh: false } ? "Apply changes" : "Build USB";
         applyButton.Enabled = have && plan!.HasChanges;
 
-        if (plan == null) { spaceLabel.Text = ""; return; }
+        toolsButton.Enabled = have;
+        if (plan == null) { spaceLabel.Text = ""; toolsLabel.Text = ""; map.Clear(); return; }
+        var cur = plan.ExistingTools;
+        toolsLabel.Text = plan.ToolsBytes == 0
+            ? cur != null ? $"Tools partition will be REMOVED ({Format.Size(plan.ToolsUsedBytes)} of files)" : "No tools partition"
+            : !plan.ToolsChanged ? $"Tools partition: {Format.Size(cur!.Size)}, {Format.Size(plan.ToolsUsedBytes)} used"
+            : cur != null ? $"Tools partition: {Format.Size(cur.Size)} → {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))} (files moved via this PC)"
+            : $"Tools partition: {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))} (new)";
+        toolsLabel.ForeColor = plan.ToolsBytes == 0 && cur != null ? Color.Firebrick : SystemColors.ControlText;
+        map.Display(plan.Preview(), plan.Disk.SizeBytes);
         var sp = plan.PlanSpace();
         long free = sp.FreeAfter.Sum(f => f.Length);
         spaceLabel.Text = sp.Errors.Count > 0
@@ -643,6 +692,12 @@ public class MainForm : Form
         foreach (var r in plan.Removed) lines.Add($"  Remove: {r.MenuName}");
         foreach (var e in plan.Entries.Where(e => e.IsReplace)) lines.Add($"  Replace: {e.Existing!.MenuName} with {e.NewIso!.FileName}");
         foreach (var e in plan.Entries.Where(e => e.IsNew && !plan.Fresh)) lines.Add($"  Add: {e.NewIso!.FileName}");
+        if (plan.ToolsChanged)
+            lines.Add(plan.ToolsBytes == 0
+                ? $"  Remove the tools partition and its files ({Format.Size(plan.ToolsUsedBytes)})"
+                : plan.ExistingTools != null
+                    ? $"  Resize the tools partition to {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))} (its files are moved via this PC)"
+                    : $"  Tools partition: {Format.Size(Core.Layout.RoundUp(plan.ToolsBytes))}, exFAT");
         var notChecked = plan.Entries.Where(e => e.NewIso?.HashStatus == HashStatus.NotChecked).Select(e => e.NewIso!.FileName).ToList();
         lines.Add("\nBoot menu:");
         for (int i = 0; i < plan.Entries.Count; i++)

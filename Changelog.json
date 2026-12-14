@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.4.2",
+    "date": "2026-12-14",
+    "changes": [
+      "Tools partition: an optional exFAT partition at the end of the stick for your own files and portable tools. It keeps its drive letter so it shows in Explorer; the ISOs never use its space. Choose its size, or none, with Tools partition... (a slider with a guide showing how much room is left for ISOs).",
+      "Partition map: a bar under the menu options shows how the stick will be laid out after your changes (boot menu, ISOs, ones being written, tools, free space). Hover a block for its name and size.",
+      "Guided resizing: if a new ISO doesn't fit but a smaller tools partition would make room, you're offered the tools sizing window with a before/after map. Files on the tools partition are copied to this PC, checked, the partition remade, and the files copied back and checked. Nothing else on the stick is touched.",
+      "Command line: --tools <GB|none|max>. --show lists the tools partition."
+    ]
+  },
+  {
     "version": "0.4.1",
     "date": "2026-12-14",
     "changes": [

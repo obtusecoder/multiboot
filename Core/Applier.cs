@@ -279,6 +279,15 @@ public class Applier
                 bootRoot = boot.Letter + @":\";
                 Step("Writing the boot files (shim, GRUB)", show: false);
                 WriteBootFiles(bootRoot);
+
+                if (plan.ToolsBytes > 0)
+                {
+                    Step($"Creating the tools partition ({Format.Size(Layout.RoundUp(plan.ToolsBytes))}, exFAT)");
+                    SetActivity("Creating the tools partition", false);
+                    var tools = CreateToolsPartition(disk, plan);
+                    manifest.ToolsPartitionGuid = tools.Guid;
+                    manifest.ToolsBytes = tools.Size;
+                }
             }
             else
             {
@@ -292,6 +301,9 @@ public class Applier
                     DiskService.RemovePartition(disk, r.PartitionGuid);
                     try { File.Delete(StickStore.HashFile(bootRoot, r.Id)); } catch { /* not there */ }
                 }
+
+                if (plan.ToolsChanged)
+                    ChangeToolsPartition(disk, plan, manifest, bootRoot, ct);
             }
 
             // The menu now shows only what's complete, so the stick boots if a later step fails
@@ -385,6 +397,8 @@ public class Applier
             if (stick != null)
             {
                 var flags = new List<(string Guid, bool NoLetter)> { (stick.BootPartition.Guid, true) };
+                // The tools partition is meant to be used in Explorer: it keeps its letter everywhere
+                if (stick.Manifest.ToolsPartitionGuid is string tg) flags.Add((tg, false));
                 bool learned = false;
                 foreach (var e in stick.Manifest.Entries)
                 {
@@ -411,8 +425,14 @@ public class Applier
                             (keep.Count < stick.Manifest.Entries.Count ? " and the non-Windows ISOs" : "") + "." +
                             (keep.Count > 0 ? $" Windows-based ISOs keep a letter on other PCs (they need it at boot): {string.Join(", ", keep)}." : ""));
             }
-            DiskService.RemoveDriveLetters(disk);
-            Log?.Invoke("Drive letters removed on this PC, so plugging the stick in here opens nothing.");
+            string? toolsGuid = stick?.Manifest.ToolsPartitionGuid;
+            DiskService.RemoveDriveLetters(disk, toolsGuid);
+            if (toolsGuid != null)
+            {
+                var t = DiskService.EnsureLetter(disk, toolsGuid);
+                Log?.Invoke($"Drive letters removed on this PC except the tools partition ({t.Letter}:), so only that one shows in Explorer.");
+            }
+            else Log?.Invoke("Drive letters removed on this PC, so plugging the stick in here opens nothing.");
         }
         catch (Exception ex)
         {
@@ -706,6 +726,113 @@ public class Applier
         HashStatus.Mismatch => $"DOES NOT MATCH {iso.ExpectedSource}",
         _ => "not checked (no expected hash given)",
     };
+
+    /// <summary>Creates the exFAT tools partition at the end of the stick.</summary>
+    PartInfo CreateToolsPartition(int disk, StickPlan plan)
+    {
+        long size = Layout.RoundUp(plan.ToolsBytes);
+        var free = Layout.FreeExtents(plan.Disk.SizeBytes, DiskService.GetPartitions(disk).Select(p => (p.Offset, p.Size)));
+        long off = Layout.TakeEnd(free, size, plan.Disk.SizeBytes)
+            ?? throw new InvalidOperationException($"Not enough room at the end of the stick for a {Format.Size(size)} tools partition.");
+        return DiskService.CreateFormatted(disk, off, size, ToolsLabel, "exFAT");
+    }
+
+    public const string ToolsLabel = "TOOLS";
+
+    /// <summary>
+    /// Creates, resizes or removes the tools partition. Windows can't resize exFAT, so the files are
+    /// copied to this PC, the partition is made again at its new size, and the files are copied back
+    /// and read back to check them. If anything goes wrong after the old partition is gone, the copy
+    /// on this PC is kept and its folder is named in the log.
+    /// </summary>
+    void ChangeToolsPartition(int disk, StickPlan plan, StickManifest manifest, string bootRoot, CancellationToken ct)
+    {
+        var old = plan.ExistingTools;
+        string? backup = null;
+        bool oldRemoved = false;
+        var saved = new List<WrittenFile>();
+        try
+        {
+            if (old != null)
+            {
+                string oldRoot = DiskService.EnsureLetter(disk, old.Guid).Letter + @":\";
+                var files = new DirectoryInfo(oldRoot).EnumerateFiles("*", SearchOption.AllDirectories)
+                    .Where(f => !f.FullName.Contains(@"\System Volume Information\", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (files.Count > 0 && plan.ToolsBytes > 0)
+                {
+                    long bytes = files.Sum(f => f.Length);
+                    Step($"Copying the tools files ({files.Count} files, {Format.Size(bytes)}) to this PC");
+                    backup = MakeTemp(bytes + 512 * Format.MiB);
+                    itemBase = statusWork; itemTotal = bytes;
+                    SetActivity("Moving the tools files: copying them to this PC", true);
+                    var copier = new FileCopier();
+                    long baseWork = statusWork;
+                    copier.Progress += b => Report(baseWork + b, Math.Max(statusTotal, baseWork + bytes * 4));
+                    copier.FileStarted += f => SetDetail(Path.GetRelativePath(backup, f));
+                    foreach (var d in new DirectoryInfo(oldRoot).EnumerateDirectories("*", SearchOption.AllDirectories)
+                                 .Where(d => !d.FullName.Contains("System Volume Information", StringComparison.OrdinalIgnoreCase)))
+                        Directory.CreateDirectory(Path.Combine(backup, Path.GetRelativePath(oldRoot, d.FullName)));
+                    foreach (var f in files) copier.Copy(f.FullName, Path.Combine(backup, Path.GetRelativePath(oldRoot, f.FullName)), ct);
+                    var bad = FileCopier.Verify(copier.Written, null, Say, null, ct);
+                    if (bad.Count > 0) throw new InvalidOperationException($"The tools files didn't copy to this PC correctly (first: {bad[0]}). Nothing on the stick was changed.");
+                    saved = copier.Written;
+                    Say($"    Copied {saved.Count} tools files to {backup}");
+                }
+                else if (files.Count > 0)
+                {
+                    Say($"    Removing the tools partition and its {files.Count} files (as chosen).");
+                }
+                ct.ThrowIfCancellationRequested();
+                Step("Removing the old tools partition");
+                SetActivity("Moving the tools files: removing the old partition", false);
+                DiskService.RemovePartition(disk, old.Guid);
+                oldRemoved = true;
+                manifest.ToolsPartitionGuid = null;
+                manifest.ToolsBytes = 0;
+                SaveMenu(bootRoot, manifest, plan, new Dictionary<string, StickEntry>(plan.Entries.Where(e => !e.NeedsWrite).ToDictionary(e => e.Id, e => e.Existing!)));
+            }
+
+            if (plan.ToolsBytes > 0)
+            {
+                Step($"Creating the tools partition ({Format.Size(Layout.RoundUp(plan.ToolsBytes))}, exFAT)");
+                SetActivity("Creating the tools partition", false);
+                var tools = CreateToolsPartition(disk, plan);
+                manifest.ToolsPartitionGuid = tools.Guid;
+                manifest.ToolsBytes = tools.Size;
+
+                if (saved.Count > 0)
+                {
+                    string newRoot = tools.Letter + @":\";
+                    long bytes = saved.Sum(f => f.Length);
+                    Step($"Copying the tools files back ({saved.Count} files)");
+                    itemBase = statusWork; itemTotal = bytes;
+                    SetActivity("Moving the tools files: copying them back to the stick", true);
+                    var copier = new FileCopier();
+                    long baseWork = statusWork;
+                    copier.Progress += b => Report(baseWork + b, Math.Max(statusTotal, baseWork + bytes * 2));
+                    copier.FileStarted += f => SetDetail(Path.GetRelativePath(newRoot, f));
+                    foreach (var d in new DirectoryInfo(backup!).EnumerateDirectories("*", SearchOption.AllDirectories))
+                        Directory.CreateDirectory(Path.Combine(newRoot, Path.GetRelativePath(backup!, d.FullName)));
+                    foreach (var f in saved) copier.Copy(f.Path, Path.Combine(newRoot, Path.GetRelativePath(backup!, f.Path)), CancellationToken.None);
+                    DiskService.Flush(new[] { tools.Letter });
+                    SetActivity("Moving the tools files: checking them on the stick", true);
+                    var bad = FileCopier.Verify(copier.Written, null, Say, f => SetDetail(Path.GetRelativePath(newRoot, f)), CancellationToken.None);
+                    if (bad.Count > 0)
+                        throw new InvalidOperationException($"{bad.Count} tools file(s) didn't copy back correctly. Your files are safe on this PC in {backup}.");
+                    Say($"    {saved.Count} tools files are back on the stick and checked.");
+                }
+            }
+            // Done: the copy on this PC is no longer needed
+            if (backup != null) { try { Directory.Delete(backup, true); } catch { /* temp only */ } backup = null; }
+        }
+        catch
+        {
+            if (backup != null && saved.Count > 0 && oldRemoved)
+                Say($"    YOUR TOOLS FILES ARE SAFE ON THIS PC in {backup}. Copy them back to the stick once the problem is sorted.");
+            else if (backup != null) try { Directory.Delete(backup, true); } catch { /* temp only; the stick still has them */ }
+            throw;
+        }
+    }
 
     /// <summary>
     /// Copies the ISO's Setup image (boot.wim) to this PC, opens its Setup part with DISM, adds the

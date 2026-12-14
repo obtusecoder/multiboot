@@ -122,11 +122,15 @@ if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}");
     /// letter, so Windows never sees a blank drive and never asks "format this disk?".
     /// Returns the new partition (with its drive letter).
     /// </summary>
-    public static PartInfo CreateFat32(int disk, long offset, long size, string label)
+    public static PartInfo CreateFat32(int disk, long offset, long size, string label) =>
+        CreateFormatted(disk, offset, size, label, "FAT32");
+
+    /// <summary>Creates a partition at an exact place and formats it (FAT32 or exFAT) before it gets a letter.</summary>
+    public static PartInfo CreateFormatted(int disk, long offset, long size, string label, string fileSystem)
     {
         string json = PowerShellRunner.Run($@"
 $p = New-Partition -DiskNumber {disk} -Offset {offset} -Size {size}
-Format-Volume -Partition $p -FileSystem FAT32 -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null
+Format-Volume -Partition $p -FileSystem {fileSystem} -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null
 $p = Get-Partition -DiskNumber {disk} -PartitionNumber $p.PartitionNumber
 if (-not ($p.DriveLetter -and [char]::IsLetter($p.DriveLetter))) {{
     Add-PartitionAccessPath -DiskNumber {disk} -PartitionNumber $p.PartitionNumber -AssignDriveLetter
@@ -174,11 +178,12 @@ if ($p) {{ $p | Remove-Partition -Confirm:$false }}");
     /// (The GPT "no drive letter" flag isn't used: Windows Setup and WinPE tools on the stick
     /// would honour it too and couldn't find their own files.)
     /// </summary>
-    public static void RemoveDriveLetters(int disk)
+    public static void RemoveDriveLetters(int disk, string? exceptGuid = null)
     {
+        string except = exceptGuid != null ? $" -and $_.Guid -ne {PowerShellRunner.Quote(exceptGuid)}" : "";
         PowerShellRunner.Run($@"
 Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue |
-    Where-Object {{ $_.DriveLetter -and [char]::IsLetter($_.DriveLetter) }} |
+    Where-Object {{ $_.DriveLetter -and [char]::IsLetter($_.DriveLetter){except} }} |
     ForEach-Object {{ Remove-PartitionAccessPath -DiskNumber {disk} -PartitionNumber $_.PartitionNumber -AccessPath ""$($_.DriveLetter):"" }}");
     }
 

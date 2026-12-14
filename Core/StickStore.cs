@@ -40,7 +40,11 @@ public static class StickStore
     public static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     /// <summary>A stick that was opened: its contents and its boot partition.</summary>
-    public record OpenStick(StickManifest Manifest, PartInfo BootPartition, List<PartInfo> Partitions);
+    public record OpenStick(StickManifest Manifest, PartInfo BootPartition, List<PartInfo> Partitions)
+    {
+        /// <summary>Space used by files on the tools partition (0 if none or unreadable).</summary>
+        public long ToolsUsedBytes { get; init; }
+    }
 
     /// <summary>
     /// Looks for a MultiBoot stick on this disk. Returns null if the disk isn't one
@@ -70,6 +74,17 @@ public static class StickStore
         if (borrowed) boot = new PartInfo { Number = boot.Number, Offset = boot.Offset, Size = boot.Size, Guid = boot.Guid, Label = boot.Label };
         if (m == null) return null;
         m.Entries ??= new();
-        return new OpenStick(m, boot, parts);
+        long toolsUsed = 0;
+        if (m.ToolsPartitionGuid is string tg && parts.FirstOrDefault(p => p.Guid.Equals(tg, StringComparison.OrdinalIgnoreCase)) is PartInfo tp)
+        {
+            try
+            {
+                var t = tp.Letter.Length > 0 ? tp : DiskService.EnsureLetter(disk, tg);
+                var di = new DriveInfo(t.Letter);
+                toolsUsed = di.TotalSize - di.TotalFreeSpace;
+            }
+            catch { /* unreadable: treated as empty for the size check, the move itself copies what's there */ }
+        }
+        return new OpenStick(m, boot, parts) { ToolsUsedBytes = toolsUsed };
     }
 }

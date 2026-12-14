@@ -63,5 +63,25 @@ public static class Layout
         return null;
     }
 
+    /// <summary>
+    /// Takes space at the very end of the disk (the tools partition lives there, so ISOs can keep
+    /// filling from the start). Returns its offset, or null if the last free space is too small.
+    /// </summary>
+    public static long? TakeEnd(List<Extent> free, long size, long diskSize)
+    {
+        if (free.Count == 0) return null;
+        long last = RoundDown(diskSize - MiB);
+        int i = free.Count - 1;
+        if (free[i].End != last || free[i].Length < size) return null;
+        long start = RoundDown(free[i].End - size);
+        var rest = new Extent(free[i].Start, start);
+        if (rest.Length >= MiB) free[i] = rest; else free.RemoveAt(i);
+        return start;
+    }
+
+    /// <summary>Length of the free space at the very end of the disk (0 if the end is used).</summary>
+    public static long TailFree(List<Extent> free, long diskSize) =>
+        free.Count > 0 && free[^1].End == RoundDown(diskSize - MiB) ? free[^1].Length : 0;
+
     public static long Largest(IEnumerable<Extent> free) => free.Select(f => f.Length).DefaultIfEmpty(0).Max();
 }

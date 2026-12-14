@@ -121,6 +121,10 @@ public class StickManifest
     /// <summary>Seconds before the default entry starts; null = wait until something is picked.</summary>
     public int? TimeoutSeconds { get; set; }
 
+    /// <summary>The exFAT tools partition (drivers, scripts, portable apps), if the stick has one.</summary>
+    public string? ToolsPartitionGuid { get; set; }
+    public long ToolsBytes { get; set; }
+
     /// <summary>Title shown at the top of the boot menu.</summary>
     public string MenuTitle { get; set; } = DefaultMenuTitle;
     public const string DefaultMenuTitle = "MultiBoot USB";
