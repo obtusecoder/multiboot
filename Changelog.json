@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.3.2",
+    "date": "2026-12-14",
+    "changes": [
+      "New boot menu look: centred on every screen, with a title, a highlighted choice, the countdown and key hints. (GRUB's plain text menu was off-centre on some PCs.)",
+      "Reboot, Shut down and UEFI firmware settings are now F10, F11 and F12, shown at the bottom of the screen instead of in the list.",
+      "The screen is cleared to black before an ISO starts, so the PC maker's logo no longer shows behind Ubuntu's (or any other) boot screen.",
+      "Update boot menu: rewrites only the stick's boot partition (boot files, menu and its look) with the current version's, without touching any ISO. Use it to give existing sticks fixes like these. On the command line: --update-boot."
+    ]
+  },
+  {
     "version": "0.3.1",
     "date": "2026-12-14",
     "changes": [

@@ -12,6 +12,8 @@ public class MainForm : Form
     readonly Button refreshButton = new() { Text = "Refresh", AutoSize = true };
     readonly Label modeLabel = new() { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold), Padding = new Padding(0, 6, 0, 2) };
     readonly Button freshButton = new() { Text = "Erase and start again", AutoSize = true, Visible = false };
+    readonly Button bootMenuButton = new() { Text = "Update boot menu", AutoSize = true, Visible = false };
+    readonly ToolTip tips = new();
 
     // --- entries
     readonly ListView list = new()
@@ -118,7 +120,8 @@ public class MainForm : Form
         Row(diskRow);
 
         var modeRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
-        modeRow.Controls.AddRange(new Control[] { modeLabel, freshButton });
+        modeRow.Controls.AddRange(new Control[] { modeLabel, bootMenuButton, freshButton });
+        tips.SetToolTip(bootMenuButton, "Rewrites only the stick's boot menu and boot files with this version's.\nNo ISO is touched; takes a few seconds.");
         Row(modeRow);
 
         Row(list, SizeType.Percent, 55);
@@ -160,6 +163,7 @@ public class MainForm : Form
         statusTimer.Tick += (_, _) => RenderStatus();   // keeps the clocks moving during long steps
         diskBox.SelectedIndexChanged += (_, _) => { if (!loadingUi) OpenSelectedDisk(); };
         freshButton.Click += (_, _) => StartFresh();
+        bootMenuButton.Click += (_, _) => UpdateBootMenu();
         addButton.Click += (_, _) => AddIsos();
         replaceButton.Click += (_, _) => ReplaceSelected();
         removeButton.Click += (_, _) => RemoveSelected();
@@ -570,6 +574,9 @@ public class MainForm : Form
         countdownSeconds.Enabled = !busy && countdownCheck.Checked;
         freshButton.Visible = plan is { Fresh: false };
         freshButton.Enabled = !busy;
+        // Applying changes updates the boot menu too, so this is for sticks with nothing else to change
+        bootMenuButton.Visible = plan is { Fresh: false };
+        bootMenuButton.Enabled = !busy && plan is { Fresh: false, HasChanges: false };
 
         applyButton.Text = plan is { Fresh: false } ? "Apply changes" : "Build USB";
         applyButton.Enabled = have && plan!.HasChanges;
@@ -726,6 +733,39 @@ public class MainForm : Form
         parts.Add($"{s.Percent}% overall");
         parts.Add($"{SpeedMeter.Clock(buildClock.Elapsed)} elapsed");
         statsLabel.Text = string.Join("  ·  ", parts);
+    }
+
+    async void UpdateBootMenu()
+    {
+        if (plan is not { Fresh: false, Opened: not null } p) return;
+        string written = string.IsNullOrEmpty(p.Opened.Manifest.ToolVersion) ? "an earlier version" : "version " + p.Opened.Manifest.ToolVersion;
+        if (MessageBox.Show(this,
+                $"Update the boot menu on this stick?\n\n  {p.Disk}\n\nIts boot menu and boot files were written by {written}; " +
+                $"they'll be replaced with version {UpdateService.CurrentVersion}'s. The ISOs, their names, order, default " +
+                "and countdown stay as they are.",
+                "Update boot menu?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        var applier = new Applier();
+        applier.Log += Log;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => applier.UpdateBootMenu(p.Disk, p.Opened));
+            MessageBox.Show(this, "The boot menu is up to date.\n\nEject the USB drive safely before removing it.", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            string where = applier.LogFilePath != null ? $"\n\nThe log is saved here:\n{applier.LogFilePath}" : "";
+            MessageBox.Show(this, "The boot menu couldn't be updated:\n\n" + ex.Message + where, Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+            OpenSelectedDisk();
+        }
     }
 
     void CancelBuild()

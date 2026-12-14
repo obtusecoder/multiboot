@@ -13,6 +13,9 @@ Run `MultiBootUSB.exe` (it asks for admin rights) and pick the USB drive.
 - **Blank drive (or not a MultiBoot stick):** add ISOs and click **Build USB**. The whole drive is erased.
 - **Existing MultiBoot stick:** its ISOs are listed. Change what you need and click **Apply changes**.
   **Erase and start again** builds a new stick instead.
+  **Update boot menu** rewrites only the stick's boot partition (boot files, menu and its look) with
+  the current version's, without touching any ISO: the quick way to give an existing stick fixes to
+  the boot menu.
 
 While building, **Cancel build** stops at the next safe point: finished ISOs stay on the stick
 and in its menu, and the unfinished one is removed so its space is free again.
@@ -20,7 +23,10 @@ and in its menu, and the unfinished one is removed so its space is free again.
 In the list: **Add ISO**, **Replace** (e.g. a newer Ubuntu; **Undo replace** cancels it), **Remove**,
 **Rename** (or F2), **Move up / down** (the boot menu order), and **Set SHA-256**.
 Below it: the **default entry**, and an optional countdown before it starts.
-The menu always ends with **Reboot**, **Shut down** and **UEFI firmware settings**.
+**F10** reboots, **F11** shuts down and **F12** opens the UEFI firmware settings (shown at the
+bottom of the screen, not in the list). The menu is shown
+centred in graphics mode, and the screen is cleared to black before an ISO starts. (Secure Boot
+doesn't allow GRUB to load extra fonts, so the menu uses GRUB's built-in one.)
 
 ### SHA-256 check
 

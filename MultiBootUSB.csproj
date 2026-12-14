@@ -12,7 +12,7 @@
     <AssemblyName>MultiBootUSB</AssemblyName>
     <RootNamespace>MultiBootUSB</RootNamespace>
     <!-- To publish a release: raise this and push to main (see .github/workflows/build.yml) -->
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Lets this Windows app be compiled on Linux/macOS build machines too -->
@@ -33,6 +33,8 @@
     <EmbeddedResource Include="BootFiles\grubx64.efi" LogicalName="BootFiles.grubx64.efi" />
     <EmbeddedResource Include="BootFiles\mmx64.efi" LogicalName="BootFiles.mmx64.efi" />
     <EmbeddedResource Include="Changelog.json" LogicalName="Changelog.json" />
+    <!-- Boot menu look (GRUB theme); Secure Boot doesn't allow extra fonts, so it uses GRUB's own -->
+    <EmbeddedResource Include="BootFiles\theme\*" LogicalName="BootFiles.theme.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

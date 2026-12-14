@@ -13,6 +13,10 @@ public static class CliApp
   MultiBootUSB --disk <n> --show
       Show what's on a MultiBoot stick, with each entry's number.
 
+  MultiBootUSB --disk <n> --update-boot
+      Rewrite only the stick's boot menu and boot files with this version's.
+      No ISO is touched.
+
   New stick (erases the whole drive):
   MultiBootUSB --disk <n> --new --add <file.iso> [--add <file.iso> ...] [options]
 
@@ -59,7 +63,7 @@ public static class CliApp
             if (Has(args, "--list")) return ListDisks();
 
             int? diskNo = null;
-            bool fresh = false, show = false, yes = false;
+            bool fresh = false, show = false, yes = false, updateBoot = false;
             var adds = new List<AddOp>();
             var removes = new List<int>();
             var replaces = new List<(int Entry, AddOp Op)>();
@@ -80,6 +84,7 @@ public static class CliApp
                     case "--disk": diskNo = NextInt("a disk number (see --list)"); break;
                     case "--new": fresh = true; break;
                     case "--show": show = true; break;
+                    case "--update-boot": updateBoot = true; break;
                     case "--yes": yes = true; break;
                     case "--cli": break;
                     case "--add":
@@ -127,6 +132,15 @@ public static class CliApp
             }
             if (!fresh && opened == null)
                 return Fail($"{disk} is not a MultiBoot stick. Use --new to erase it and build one.");
+            if (updateBoot)
+            {
+                if (fresh || adds.Count > 0 || removes.Count > 0 || replaces.Count > 0 || renames.Count > 0 || moves.Count > 0)
+                    return Fail("--update-boot can't be combined with other changes (making changes updates the boot menu anyway).");
+                var bootApplier = new Applier();
+                bootApplier.Log += Console.WriteLine;
+                bootApplier.UpdateBootMenu(disk, opened!);
+                return 0;
+            }
             if (fresh && (removes.Count > 0 || replaces.Count > 0 || renames.Count > 0))
                 return Fail("--remove, --replace and --rename change an existing stick; they can't be used with --new.");
 

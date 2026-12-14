@@ -58,6 +58,55 @@ public class Applier
     public static string ToolVersion =>
         Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
 
+    /// <summary>
+    /// Rewrites only the stick's boot partition (boot files, menu and its look) with this
+    /// version's, keeping every ISO and menu setting as it is. Quick: no ISO is touched.
+    /// </summary>
+    public void UpdateBootMenu(UsbDisk disk, StickStore.OpenStick stick)
+    {
+        string? bootRoot = null;
+        bool ok = false;
+        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say($"Updating the boot menu on {disk} (the ISOs are not touched)");
+        lock (logText) logText.Append($"---- Details\r\nWindows: {Environment.OSVersion.VersionString}\r\nUSB drive: disk {disk.Number}, {disk.Name}\r\n" +
+                                      $"Stick written by version {stick.Manifest.ToolVersion}, {stick.Manifest.Entries.Count} ISO(s)\r\n---- Steps\r\n");
+        ToolTrace.Line = line => { lock (logText) logText.Append(line + "\r\n"); };
+        try
+        {
+            Step("Checking the USB drive is still the one chosen", show: false);
+            CheckSameDisk(disk);
+            Step("Opening the stick's boot partition", show: false);
+            SetActivity("Updating the boot menu", false);
+            bootRoot = DiskService.EnsureLetter(disk.Number, stick.BootPartition.Guid).Letter + @":\";
+
+            Step("Writing the boot files (shim, GRUB) and the menu's look");
+            WriteBootFiles(bootRoot);
+
+            Step("Writing the boot menu");
+            var manifest = Clone(stick.Manifest);
+            var plan = StickPlan.FromStick(disk, stick);
+            var done = plan.Entries.ToDictionary(e => e.Id, e => e.Existing!);
+            SaveMenu(bootRoot, manifest, plan, done);
+
+            Progress?.Invoke(100);
+            SetActivity("Done", false);
+            Say("Done. The boot menu is up to date.");
+            ok = true;
+        }
+        catch (Exception ex)
+        {
+            Say($"FAILED while: {step}");
+            Say("Reason: " + ex.Message);
+            WriteFailure(ex);
+            throw;
+        }
+        finally
+        {
+            ToolTrace.Line = null;
+            SaveLog(bootRoot, ok, false);
+        }
+    }
+
     public void Apply(StickPlan plan, CancellationToken ct = default)
     {
         string? bootRoot = null;
@@ -581,6 +630,7 @@ public class Applier
 
         var copier = new FileCopier();
         copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\grub.cfg"), new UTF8Encoding(false).GetBytes(GrubConfig.Make(manifest)));
+        copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\theme\theme.txt"), new UTF8Encoding(false).GetBytes(GrubConfig.MakeTheme(manifest)));
         copier.WriteBytes(Path.Combine(bootRoot, StickStore.ManifestPath), JsonSerializer.SerializeToUtf8Bytes(manifest, StickStore.Json));
         DiskService.Flush(new[] { bootRoot[..1] });
         var bad = FileCopier.Verify(copier.Written, null, null);
@@ -594,6 +644,8 @@ public class Applier
         var copier = new FileCopier();
         foreach (var (res, name) in new[] { ("shimx64.efi", "BOOTX64.EFI"), ("grubx64.efi", "grubx64.efi"), ("mmx64.efi", "mmx64.efi") })
             copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT", name), Resource("BootFiles." + res));
+        foreach (var name in GrubConfig.ThemeFiles)
+            copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\theme", name), Resource("BootFiles.theme." + name));
         DiskService.Flush(new[] { bootRoot[..1] });
         var bad = FileCopier.Verify(copier.Written, null, null);
         if (bad.Count > 0) throw new InvalidOperationException("The boot files didn't read back correctly from the USB drive.");
