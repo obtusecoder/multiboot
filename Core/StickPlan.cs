@@ -16,11 +16,11 @@ public class PlanEntry
     public bool IsReplace => Existing != null && NewIso != null;
     public bool NeedsWrite => NewIso != null;
 
-    public long NeededBytes => NewIso != null ? Layout.PartitionBytes(NewIso.ContentBytes) : Existing!.PartitionBytes;
+    public long NeededBytes => NewIso != null ? Layout.PartitionBytes(NewIso.OnStickBytes) : Existing!.PartitionBytes;
 
     public string StatusText => IsNew ? "New" : IsReplace ? "Replace" : "On stick";
     public string HashText => Format.Hash(NewIso?.HashStatus ?? Existing!.HashStatus);
-    public string SizeText => Format.Size(NewIso?.ContentBytes ?? Existing!.ContentBytes);
+    public string SizeText => Format.Size(NewIso?.OnStickBytes ?? Existing!.ContentBytes);
     public string FileText => NewIso?.Path ?? Existing!.IsoFileName;
 }
 

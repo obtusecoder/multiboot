@@ -77,7 +77,9 @@ Unsigned boot files are refused.
 - The menu is rewritten after every step, so if a change fails halfway, the stick still boots
   everything that was finished.
 - Windows ISOs: an `install.wim` over 4 GB is split into `install.swm` parts with DISM (built into
-  Windows). Windows Setup reads split images automatically.
+  Windows). Windows Setup reads split images automatically. Newer ISOs with an `install.esd` over
+  4 GB (e.g. Windows 11 26H2) have it converted to `install.wim` first (every edition kept), then
+  split. That needs free space on the PC of about 3 times the .esd size and takes 10-30 minutes.
 - FAT32 labels are at most 11 capital letters. Linux ISOs that find their files by label (e.g.
   Fedora) have the label updated in their boot config files on the stick.
 

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.2.1",
+    "date": "2026-12-14",
+    "changes": [
+      "Windows ISOs with an install.esd over 4 GB (such as Windows 11 26H2) now work: the .esd is converted to .wim with DISM and split into FAT32-sized parts. This needs free space on the PC (about 3 times the .esd size) and adds 10-30 minutes to the build."
+    ]
+  },
+  {
     "version": "0.2.0",
     "date": "2026-12-14",
     "changes": [

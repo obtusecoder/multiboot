@@ -42,6 +42,21 @@ public class IsoImage
     public long WimBytes { get; set; }
     public bool NeedsWimSplit => IsWindows && WimBytes >= Format.Fat32MaxFile;
 
+    /// <summary>
+    /// Windows install.esd over 4 GB (newer Windows 11 ISOs). An .esd can't be split, so it is
+    /// converted to .wim with DISM first, then split into .swm parts.
+    /// </summary>
+    public long EsdBytes { get; set; }
+    public bool NeedsEsdConvert => IsWindows && EsdBytes >= Format.Fat32MaxFile;
+
+    /// <summary>A .wim made from an .esd is bigger (less compression); this allows for that.</summary>
+    public const double EsdToWimGrowth = 1.6;
+
+    /// <summary>Space the ISO's files will take on the stick.</summary>
+    public long OnStickBytes => NeedsEsdConvert
+        ? ContentBytes - EsdBytes + (long)(EsdBytes * EsdToWimGrowth)
+        : ContentBytes;
+
     /// <summary>SHA-256 of the ISO file itself, worked out when it was added.</summary>
     public string Sha256 { get; set; } = "";
 

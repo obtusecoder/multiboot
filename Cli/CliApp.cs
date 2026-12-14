@@ -212,7 +212,8 @@ public static class CliApp
             iso.ExpectedSource = "--sha256";
         }
         Console.WriteLine($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" +
-                          (iso.NeedsWimSplit ? ", install.wim will be split" : ""));
+                          (iso.NeedsWimSplit ? ", install.wim will be split" : "") +
+                          (iso.NeedsEsdConvert ? ", install.esd will be converted to .wim and split (adds 10-30 minutes)" : ""));
         Console.WriteLine(iso.HashStatus switch
         {
             HashStatus.Verified => $"    SHA-256 matches {iso.ExpectedSource}",

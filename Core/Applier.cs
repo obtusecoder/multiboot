@@ -100,7 +100,7 @@ public class Applier
 
             // ---- 2. Write each new or replacement ISO
             var writes = plan.Entries.Where(e => e.NeedsWrite).ToList();
-            long totalWork = Math.Max(1, writes.Sum(e => e.NewIso!.ContentBytes) * 2);   // copy + verify
+            long totalWork = Math.Max(1, writes.Sum(e => e.NewIso!.OnStickBytes) * 2);   // copy + verify
             long workDone = 0;
             var usedLabels = new HashSet<string>(done.Values.Select(v => v.FatLabel), StringComparer.OrdinalIgnoreCase)
                 { StickStore.BootLabel };
@@ -122,13 +122,13 @@ public class Applier
 
                 long baseWork = workDone;
                 var written = WriteIso(e, iso, target, label, b => Report(baseWork + b, totalWork));
-                workDone += iso.ContentBytes;
+                workDone += iso.OnStickBytes;
 
                 Say("    Checking what was written...");
                 DiskService.Flush(new[] { part.Letter });
                 long verifyBase = workDone;
                 var bad = FileCopier.Verify(written, b => Report(verifyBase + b, totalWork), Say);
-                workDone += iso.ContentBytes;
+                workDone += iso.OnStickBytes;
                 if (bad.Count > 0)
                     throw new InvalidOperationException(
                         $"{bad.Count} file(s) read back from the USB drive don't match what was written " +
@@ -217,22 +217,46 @@ public class Applier
         try
         {
             string wim = Path.Combine(src, @"sources\install.wim");
+            string esd = Path.Combine(src, @"sources\install.esd");
             foreach (var file in new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories))
             {
-                // install.wim over 4 GB is split with DISM below instead of copied
+                // A Windows install image over 4 GB is handled below instead of copied
                 if (iso.NeedsWimSplit && file.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)) continue;
+                if (iso.NeedsEsdConvert && file.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase)) continue;
                 copier.Copy(file.FullName, Path.Combine(target, Path.GetRelativePath(src, file.FullName)));
             }
 
+            // Everything is prepared on this PC first, then copied like any other file, so it gets verified too
             if (iso.NeedsWimSplit)
             {
-                // Split on this PC first, then copy the parts like any other file, so they get verified too
+                temp = MakeTemp((long)(iso.WimBytes * 1.05) + Format.MiB * 1024);
                 Say($"    Splitting install.wim ({Format.Size(iso.WimBytes)}) into FAT32-sized parts...");
-                temp = Path.Combine(Path.GetTempPath(), "MultiBootUSB", Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(temp);
-                RunDism($"/Split-Image /ImageFile:\"{wim}\" /SWMFile:\"{Path.Combine(temp, "install.swm")}\" /FileSize:{SwmPartMiB}");
-                foreach (var part in Directory.GetFiles(temp, "install*.swm").OrderBy(p => p))
-                    copier.Copy(part, Path.Combine(target, "sources", Path.GetFileName(part)));
+                CopySplit(copier, wim, temp, target);
+            }
+            else if (iso.NeedsEsdConvert)
+            {
+                // An .esd can't be split, so convert it to .wim (every edition in it), then split that
+                temp = MakeTemp((long)(iso.EsdBytes * IsoImage.EsdToWimGrowth * 2) + Format.MiB * 1024);
+                string tempWim = Path.Combine(temp, "install.wim");
+                var editions = WindowsEditions(esd);
+                Say($"    install.esd ({Format.Size(iso.EsdBytes)}) is too big for FAT32 and can't be split, so it is " +
+                    $"converted to install.wim first ({editions.Count} editions). This can take 10-30 minutes.");
+                for (int n = 0; n < editions.Count; n++)
+                {
+                    Say($"    Converting edition {n + 1} of {editions.Count}: {editions[n].Name}");
+                    RunDism($"/Export-Image /SourceImageFile:\"{esd}\" /SourceIndex:{editions[n].Index} " +
+                            $"/DestinationImageFile:\"{tempWim}\" /Compress:max /CheckIntegrity");
+                }
+                long wimBytes = new FileInfo(tempWim).Length;
+                if (wimBytes >= Format.Fat32MaxFile)
+                {
+                    Say($"    Splitting the converted install.wim ({Format.Size(wimBytes)}) into FAT32-sized parts...");
+                    CopySplit(copier, tempWim, temp, target);
+                }
+                else
+                {
+                    copier.Copy(tempWim, Path.Combine(target, "sources", "install.wim"));
+                }
             }
         }
         finally
@@ -251,6 +275,47 @@ public class Applier
                 Say("    WARNING: no boot config mentioned the old label. If this ISO looks for its label, it may not boot.");
         }
         return copier.Written;
+    }
+
+    /// <summary>A temporary folder on this PC, after checking there's room for the work.</summary>
+    static string MakeTemp(long needBytes)
+    {
+        string baseDir = Path.Combine(Path.GetTempPath(), "MultiBootUSB");
+        var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(baseDir))!);
+        if (drive.AvailableFreeSpace < needBytes)
+            throw new InvalidOperationException(
+                $"Not enough free space on this PC's {drive.Name} drive to prepare the Windows image: " +
+                $"needs about {Format.Size(needBytes)}, has {Format.Size(drive.AvailableFreeSpace)}.");
+        string temp = Path.Combine(baseDir, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        return temp;
+    }
+
+    /// <summary>Splits a .wim into install.swm, install2.swm, ... in temp, then copies them to the stick.</summary>
+    static void CopySplit(FileCopier copier, string wim, string temp, string target)
+    {
+        string swmDir = Path.Combine(temp, "swm");
+        Directory.CreateDirectory(swmDir);
+        RunDism($"/Split-Image /ImageFile:\"{wim}\" /SWMFile:\"{Path.Combine(swmDir, "install.swm")}\" /FileSize:{SwmPartMiB}");
+        // A converted .wim is no longer needed once split; free the space before copying
+        if (wim.StartsWith(temp, StringComparison.OrdinalIgnoreCase)) File.Delete(wim);
+        foreach (var part in Directory.GetFiles(swmDir, "install*.swm").OrderBy(p => p.Length).ThenBy(p => p))
+            copier.Copy(part, Path.Combine(target, "sources", Path.GetFileName(part)));
+    }
+
+    /// <summary>The editions (image index and name) in a Windows install image.</summary>
+    static List<(int Index, string Name)> WindowsEditions(string imagePath)
+    {
+        string text = PowerShellRunner.Run(
+            $"Get-WindowsImage -ImagePath {PowerShellRunner.Quote(imagePath)} | ForEach-Object {{ \"$($_.ImageIndex)|$($_.ImageName)\" }}");
+        var list = new List<(int, string)>();
+        foreach (var line in text.Split('\n'))
+        {
+            var parts = line.Trim().Split('|', 2);
+            if (parts.Length == 2 && int.TryParse(parts[0], out int idx)) list.Add((idx, parts[1]));
+        }
+        if (list.Count == 0) throw new InvalidOperationException("Couldn't read the editions in install.esd.");
+        return list;
     }
 
     static void RunDism(string args)

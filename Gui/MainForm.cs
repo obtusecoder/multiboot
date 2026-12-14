@@ -404,7 +404,8 @@ public class MainForm : Form
                     throw new InvalidOperationException("it's stored on the USB drive being written to. Copy it to this PC first.");
                 return IsoService.Analyse(path, Log);
             });
-            Log($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" + (iso.NeedsWimSplit ? " (install.wim will be split for FAT32)" : ""));
+            Log($"    {iso.TypeText}, {Format.Size(iso.ContentBytes)}" + (iso.NeedsWimSplit ? " (install.wim will be split for FAT32)" : "")
+                + (iso.NeedsEsdConvert ? " (install.esd will be converted to .wim and split for FAT32; this adds 10-30 minutes to the build)" : ""));
             switch (iso.HashStatus)
             {
                 case HashStatus.Verified: Log($"    SHA-256 matches {iso.ExpectedSource}."); break;

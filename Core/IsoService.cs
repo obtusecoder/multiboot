@@ -53,11 +53,13 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
             string esd = Path.Combine(root, @"sources\install.esd");
             iso.IsWindows = File.Exists(wim) || File.Exists(esd);
             if (File.Exists(wim)) iso.WimBytes = new FileInfo(wim).Length;
+            if (File.Exists(esd)) iso.EsdBytes = new FileInfo(esd).Length;
 
             foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", SearchOption.AllDirectories))
             {
                 iso.ContentBytes += f.Length;
-                bool isTheWim = f.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase);
+                bool isTheWim = f.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)
+                                || f.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase);
                 if (f.Length > Format.Fat32MaxFile && !isTheWim)
                     throw new InvalidOperationException(
                         $"{iso.FileName} contains {f.Name} ({Format.Size(f.Length)}), which is too big for FAT32 " +
