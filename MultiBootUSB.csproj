@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Console subsystem so the same .exe works from a command prompt.
+         In GUI mode the console window is released straight away (see Program.cs). -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>MultiBootUSB</AssemblyName>
+    <RootNamespace>MultiBootUSB</RootNamespace>
+    <Version>0.1.0</Version>
+
+    <!-- Lets this Windows app be compiled on Linux/macOS build machines too -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+
+    <!-- Portable: one self-contained .exe, no .NET install needed on the target PC -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Signed boot files, bundled inside the .exe -->
+    <EmbeddedResource Include="BootFiles\shimx64.efi" LogicalName="BootFiles.shimx64.efi" />
+    <EmbeddedResource Include="BootFiles\grubx64.efi" LogicalName="BootFiles.grubx64.efi" />
+    <EmbeddedResource Include="BootFiles\mmx64.efi" LogicalName="BootFiles.mmx64.efi" />
+  </ItemGroup>
+
+</Project>

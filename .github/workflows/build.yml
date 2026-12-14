@@ -1,0 +1,27 @@
+name: Build exe
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build single-file exe
+        run: dotnet publish MultiBootUSB.csproj -c Release -o out
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiBootUSB
+          path: out/MultiBootUSB.exe
+          if-no-files-found: error
