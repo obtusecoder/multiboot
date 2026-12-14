@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.3",
+    "date": "2026-12-14",
+    "changes": [
+      "Fixed: building a new stick could still fail while erasing some USB drives. Erasing now uses diskpart (clean, convert gpt).",
+      "Fixed: some errors were shown as \"failed without saying why\". The real message, or PowerShell's raw output, is now shown."
+    ]
+  },
+  {
     "version": "0.2.2",
     "date": "2026-12-14",
     "changes": [

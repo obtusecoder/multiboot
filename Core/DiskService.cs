@@ -44,24 +44,59 @@ ConvertTo-Json -InputObject $p -Compress");
         return int.TryParse(r, out int n) ? n : null;
     }
 
-    /// <summary>Erases the disk and sets it up as an empty GPT disk.</summary>
+    /// <summary>
+    /// Erases the disk and sets it up as an empty GPT disk. Uses diskpart's "clean" and
+    /// "convert gpt", which work whatever state Windows leaves a USB drive in.
+    /// </summary>
     public static void WipeToGpt(int disk)
     {
         PowerShellRunner.Run($@"
 $d = Get-Disk -Number {disk}
 if ($d.IsOffline)  {{ Set-Disk -Number {disk} -IsOffline $false }}
-if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}
-if ($d.PartitionStyle -ne 'RAW') {{ Clear-Disk -Number {disk} -RemoveData -RemoveOEM -Confirm:$false }}
-# Most disks are blank (RAW) after Clear-Disk, but some USB drives stay set up as MBR or GPT
-$d = Get-Disk -Number {disk}
-switch ($d.PartitionStyle) {{
-    'RAW' {{ Initialize-Disk -Number {disk} -PartitionStyle GPT }}
-    'MBR' {{ Set-Disk -Number {disk} -PartitionStyle GPT }}
-}}
+if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}");
+
+        RunDiskpart($"select disk {disk}\nclean\nconvert gpt\nrescan\n");
+
+        PowerShellRunner.Run($@"
+Update-Disk -Number {disk}
 $d = Get-Disk -Number {disk}
 if ($d.PartitionStyle -ne 'GPT') {{ throw ""The USB drive could not be set up as GPT (it is $($d.PartitionStyle)).""  }}
 # Windows can add a reserved partition on its own; remove it so the boot partition comes first
 Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false");
+    }
+
+    static void RunDiskpart(string script)
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"mbusb-diskpart-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(file, script);
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.SystemDirectory, "diskpart.exe"),
+                Arguments = $"/s \"{file}\"",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            using var p = System.Diagnostics.Process.Start(psi) ?? throw new InvalidOperationException("Could not start diskpart.");
+            var errTask = p.StandardError.ReadToEndAsync();
+            string output = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            if (p.ExitCode != 0)
+            {
+                // diskpart's useful line is "DiskPart has encountered an error: ..." or a VDS error
+                var lines = (output + "\n" + errTask.Result).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+                var useful = lines.Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)).ToList();
+                string msg = string.Join(" ", (useful.Count > 0 ? useful : lines.TakeLast(3)));
+                throw new InvalidOperationException($"diskpart couldn't erase the USB drive (exit code {p.ExitCode}): {msg}");
+            }
+        }
+        finally
+        {
+            try { File.Delete(file); } catch { /* temp file only */ }
+        }
     }
 
     /// <summary>

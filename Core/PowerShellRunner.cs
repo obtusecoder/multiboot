@@ -22,7 +22,8 @@ public static class PowerShellRunner
             "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n" +
             "try {\n" + script + "\n}\n" +
             "catch {\n" +
-            $"    [Console]::Out.WriteLine('{ErrorMarker}' + ($_.Exception.Message -replace '\\s+', ' ').Trim())\n" +
+            // Write-Output goes the same way as every other result, which is known to reach us
+            $"    Write-Output ('{ErrorMarker}' + ([string]$_.Exception.Message -replace '\\s+', ' ').Trim())\n" +
             "    exit 1\n" +
             "}\n";
         string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(full));
@@ -45,7 +46,7 @@ public static class PowerShellRunner
         string err = errTask.Result;
 
         if (p.ExitCode != 0)
-            throw new InvalidOperationException(CleanError(err, output));
+            throw new InvalidOperationException(CleanError(err, output, p.ExitCode));
         return output.Trim();
     }
 
@@ -53,11 +54,15 @@ public static class PowerShellRunner
     public static string Quote(string s) => "'" + s.Replace("'", "''") + "'";
 
     /// <summary>Turns PowerShell's error output into a short readable message.</summary>
-    public static string CleanError(string err, string output)
+    public static string CleanError(string err, string output, int exitCode = 1)
     {
         // Our own one-line message, written by the catch block above
-        var marked = output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith(ErrorMarker));
-        if (marked != null) return marked[ErrorMarker.Length..];
+        var marked = output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith(ErrorMarker.Trim()));
+        if (marked != null)
+        {
+            string m = marked[ErrorMarker.Trim().Length..].Trim();
+            return m.Length > 0 ? m : $"A PowerShell step failed (exit code {exitCode}) without a message.";
+        }
 
         // Otherwise PowerShell may have sent its error as CLIXML: pull the text out of it
         string text = err;
@@ -74,6 +79,13 @@ public static class PowerShellRunner
             .Where(l => l.Length > 0 && !l.StartsWith("+") && !l.StartsWith("~") && !l.StartsWith("At line:"))
             .Take(3);
         string msg = string.Join(" ", lines);
-        return msg.Length > 0 ? msg : "A PowerShell step failed without saying why.";
+        if (msg.Length > 0) return msg;
+
+        // Nothing useful found: show whatever PowerShell sent, so the problem can be traced
+        string raw = (text + " " + output).Replace("\r", " ").Replace("\n", " ").Trim();
+        while (raw.Contains("  ")) raw = raw.Replace("  ", " ");
+        return raw.Length > 0
+            ? $"A PowerShell step failed (exit code {exitCode}): {(raw.Length > 600 ? raw[..600] + "..." : raw)}"
+            : $"A PowerShell step failed (exit code {exitCode}) and sent no output.";
     }
 }
