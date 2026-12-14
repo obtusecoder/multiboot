@@ -518,7 +518,7 @@ public class MainForm : Form
         spaceLabel.Text = sp.Errors.Count > 0
             ? sp.Errors[0]
             : $"Free space on the drive after this: {Format.Size(free)}" +
-              (sp.FreeAfter.Count > 1 ? $" (largest single space {Format.Size(Layout.Largest(sp.FreeAfter))})" : "");
+              (sp.FreeAfter.Count > 1 ? $" (largest single space {Format.Size(Core.Layout.Largest(sp.FreeAfter))})" : "");
         spaceLabel.ForeColor = sp.Errors.Count > 0 ? Color.Firebrick : SystemColors.ControlText;
     }
 
