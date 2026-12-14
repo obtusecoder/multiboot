@@ -38,7 +38,10 @@ possibly faulty.
 
 ### Logs
 
-Each build or change saves a log on the stick: `mbusb\logs` on the **MBUSB_BOOT** partition.
+Each build or change saves a log in the same folder as `MultiBootUSB.exe`
+(`MultiBootUSB_<date>_<time>.log`, or `..._FAILED.log`), and a copy on the stick in `mbusb\logs`
+on the **MBUSB_BOOT** partition. When something fails, the log names the step that failed, the
+reason, and exactly what Windows reported (the command that ran, its exit code and full output).
 
 ### Command line
 

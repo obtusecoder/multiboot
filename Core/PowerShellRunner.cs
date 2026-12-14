@@ -41,15 +41,43 @@ public static class PowerShellRunner
             StandardOutputEncoding = Encoding.UTF8,
         };
 
-        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start PowerShell.");
+        var sw = Stopwatch.StartNew();
+        using var p = Process.Start(psi) ?? throw new StepFailedException("Could not start PowerShell.", "powershell.exe did not start.");
         var errTask = p.StandardError.ReadToEndAsync();
         string output = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
         string err = errTask.Result;
+        ToolTrace.Record("PowerShell", ToolTrace.Summary(script), p.ExitCode, sw.Elapsed);
 
         if (p.ExitCode != 0)
-            throw new InvalidOperationException(CleanError(err, output, p.ExitCode));
+        {
+            string details =
+                $"Tool: Windows PowerShell (exit code {p.ExitCode})\r\n" +
+                "Script that ran:\r\n" + Indent(script) +
+                "Output:\r\n" + Indent(output) +
+                "Error output:\r\n" + Indent(DecodeClixml(err));
+            throw new StepFailedException(CleanError(err, output, p.ExitCode), details);
+        }
         return output.Trim();
+    }
+
+    static string Indent(string s)
+    {
+        s = (s ?? "").Replace("\r\n", "\n").Trim('\n');
+        if (s.Trim().Length == 0) return "    (nothing)\r\n";
+        return string.Concat(s.Split('\n').Select(l => "    " + l.TrimEnd('\r') + "\r\n"));
+    }
+
+    /// <summary>PowerShell sometimes sends errors as CLIXML; this turns it back into plain text.</summary>
+    public static string DecodeClixml(string err)
+    {
+        if (!err.Contains("#< CLIXML")) return err;
+        var parts = Regex.Matches(err, "<S S=\"(?:Error|Warning|Verbose|Debug|Information)\">(.*?)</S>", RegexOptions.Singleline)
+            .Select(m => Regex.Replace(m.Groups[1].Value, "_x([0-9A-Fa-f]{4})_",
+                x => ((char)Convert.ToInt32(x.Groups[1].Value, 16)).ToString()))
+            .Select(WebUtility.HtmlDecode);
+        string text = string.Concat(parts);
+        return text.Trim().Length > 0 ? text : err;   // nothing recognisable: keep it raw
     }
 
     /// <summary>Puts text inside single quotes for PowerShell, escaping any quotes in it.</summary>

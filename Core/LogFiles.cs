@@ -1,0 +1,34 @@
+using System.Text;
+
+namespace MultiBootUSB.Core;
+
+/// <summary>Saves log files in the same folder as MultiBootUSB.exe.</summary>
+public static class LogFiles
+{
+    public static string ExeFolder => Path.GetDirectoryName(Environment.ProcessPath ?? AppContext.BaseDirectory)!;
+
+    /// <summary>
+    /// Saves a log next to the .exe. If that folder can't be written to, it goes in
+    /// %LOCALAPPDATA%\MultiBootUSB\logs instead. Returns the file's path, or null.
+    /// </summary>
+    public static string? Save(string fileName, string text)
+    {
+        var folders = new[]
+        {
+            ExeFolder,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MultiBootUSB", "logs"),
+        };
+        foreach (var dir in folders)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, fileName);
+                File.WriteAllText(path, text, new UTF8Encoding(false));
+                return path;
+            }
+            catch { /* try the next folder */ }
+        }
+        return null;
+    }
+}

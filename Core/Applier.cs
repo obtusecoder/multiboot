@@ -27,11 +27,23 @@ public class Applier
     public event Action<int>? Progress;   // 0-100
 
     readonly StringBuilder logText = new();
+    string step = "starting";
+
+    /// <summary>Where the log file was saved (next to the .exe), once the build has finished or failed.</summary>
+    public string? LogFilePath { get; private set; }
 
     void Say(string msg)
     {
-        logText.Append($"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
+        lock (logText) logText.Append($"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
         Log?.Invoke(msg);
+    }
+
+    /// <summary>Starts a named step: shown in the window and, if something fails, named in the log.</summary>
+    void Step(string what, bool show = true)
+    {
+        step = what;
+        if (show) Say(what);
+        else lock (logText) logText.Append($"[{DateTime.Now:HH:mm:ss}]   step: {what}\r\n");
     }
 
     public static string ToolVersion =>
@@ -45,13 +57,18 @@ public class Applier
         Say($"MultiBoot USB Builder {ToolVersion}");
         Say(plan.Fresh ? $"Building a new stick on {plan.Disk} (everything on it is erased)"
                        : $"Changing the stick on {plan.Disk}");
+        WriteLogHeader(plan);
+        ToolTrace.Line = line => { lock (logText) logText.Append(line + "\r\n"); };
         try
         {
+            Step("Checking the ISOs and free space", show: false);
             var problems = plan.Validate(full: true);
             if (problems.Count > 0) throw new InvalidOperationException(string.Join("\n", problems));
             if (!plan.Fresh && !plan.HasChanges) { Say("Nothing to change."); ok = true; return; }
 
+            Step("Checking the USB drive is still the one chosen", show: false);
             CheckSameDisk(plan.Disk);
+            Step("Pausing AutoPlay (stops \"format this disk?\" pop-ups)", show: false);
             autoPlayPaused = DiskService.PauseAutoPlay();
             Progress?.Invoke(0);
 
@@ -69,33 +86,38 @@ public class Applier
             int disk = plan.Disk.Number;
             if (plan.Fresh)
             {
-                Say("Erasing the USB drive...");
+                Step("Erasing the USB drive (diskpart: clean, convert gpt)...");
                 DiskService.WipeToGpt(disk);
+                Step("Creating the boot partition (MBUSB_BOOT)", show: false);
                 var sp0 = plan.PlanSpace(new List<PartInfo>());
                 var boot = DiskService.CreateFat32(disk, sp0.BootOffset!.Value, StickPlan.BootPartitionMiB * Format.MiB, StickStore.BootLabel);
                 bootRoot = boot.Letter + @":\";
+                Step("Writing the boot files (shim, GRUB)", show: false);
                 WriteBootFiles(bootRoot);
             }
             else
             {
+                Step("Opening the stick's boot partition", show: false);
                 bootRoot = DiskService.EnsureLetter(disk, plan.Opened!.BootPartition.Guid).Letter + @":\";
                 foreach (var r in plan.Removed)
                 {
-                    Say($"Removing \"{r.MenuName}\" ({r.IsoFileName})");
+                    Step($"Removing \"{r.MenuName}\" ({r.IsoFileName})");
                     DiskService.RemovePartition(disk, r.PartitionGuid);
                 }
             }
 
+            Step("Working out where the new partitions go", show: false);
             var space = plan.PlanSpace(plan.Fresh ? new List<PartInfo>() : DiskService.GetPartitions(disk));
             if (space.Errors.Count > 0) throw new InvalidOperationException(string.Join("\n", space.Errors));
 
             foreach (var e in plan.Entries.Where(e => e.IsReplace && !space.InPlace.Contains(e.Id)))
             {
-                Say($"Removing the old partition of \"{e.Existing!.MenuName}\" (the new ISO needs more room)");
+                Step($"Removing the old partition of \"{e.Existing!.MenuName}\" (the new ISO needs more room)");
                 DiskService.RemovePartition(disk, e.Existing.PartitionGuid);
             }
 
             // The menu now shows only what's complete, so the stick boots if a later step fails
+            Step("Writing the boot menu", show: false);
             SaveMenu(bootRoot, manifest, plan, done);
 
             // ---- 2. Write each new or replacement ISO
@@ -112,9 +134,10 @@ public class Applier
                 string label = UniqueLabel(FatLabel(iso), usedLabels);
                 usedLabels.Add(label);
 
-                Say($"[{i + 1}/{writes.Count}] \"{GrubConfig.CleanName(e.MenuName)}\" from {iso.FileName}");
+                Step($"[{i + 1}/{writes.Count}] \"{GrubConfig.CleanName(e.MenuName)}\" from {iso.FileName}");
                 Say($"    SHA-256 {iso.Sha256}: {HashLine(iso)}");
 
+                Step($"Creating the partition for {iso.FileName} (label {label})", show: false);
                 PartInfo part = space.InPlace.Contains(e.Id)
                     ? DiskService.Reformat(disk, e.Existing!.PartitionGuid, label)
                     : DiskService.CreateFat32(disk, space.NewOffsets[e.Id], e.NeededBytes, label);
@@ -124,6 +147,7 @@ public class Applier
                 var written = WriteIso(e, iso, target, label, b => Report(baseWork + b, totalWork));
                 workDone += iso.OnStickBytes;
 
+                Step($"Checking what was written for {iso.FileName} (reading it back from the stick)", show: false);
                 Say("    Checking what was written...");
                 DiskService.Flush(new[] { part.Letter });
                 long verifyBase = workDone;
@@ -151,11 +175,12 @@ public class Applier
                     ContentBytes = iso.ContentBytes,
                     WrittenUtc = DateTime.UtcNow,
                 };
+                Step($"Adding {iso.FileName} to the boot menu", show: false);
                 SaveMenu(bootRoot, manifest, plan, done);
             }
 
             // ---- 3. Final menu and boot files
-            Say("Writing the boot menu...");
+            Step("Writing the boot menu...");
             WriteBootFiles(bootRoot);
             SaveMenu(bootRoot, manifest, plan, done);
             Progress?.Invoke(100);
@@ -164,11 +189,14 @@ public class Applier
         }
         catch (Exception ex)
         {
-            Say("FAILED: " + ex.Message);
+            Say($"FAILED while: {step}");
+            Say("Reason: " + ex.Message);
+            WriteFailure(ex);
             throw;
         }
         finally
         {
+            ToolTrace.Line = null;
             if (autoPlayPaused) DiskService.ResumeAutoPlay();
             SaveLog(bootRoot, ok);
         }
@@ -221,12 +249,14 @@ public class Applier
             };
         }
 
+        Step($"Mounting {iso.FileName}", show: false);
         string src = IsoService.Mount(iso.Path);
         string? temp = null;
         try
         {
             string wim = Path.Combine(src, @"sources\install.wim");
             string esd = Path.Combine(src, @"sources\install.esd");
+            Step($"Copying the files of {iso.FileName} to the stick", show: false);
             foreach (var file in new DirectoryInfo(src).EnumerateFiles("*", SearchOption.AllDirectories))
             {
                 // A Windows install image over 4 GB is handled below instead of copied
@@ -238,6 +268,7 @@ public class Applier
             // Everything is prepared on this PC first, then copied like any other file, so it gets verified too
             if (iso.NeedsWimSplit)
             {
+                Step($"Splitting install.wim of {iso.FileName}", show: false);
                 temp = MakeTemp((long)(iso.WimBytes * 1.05) + Format.MiB * 1024);
                 Say($"    Splitting install.wim ({Format.Size(iso.WimBytes)}) into FAT32-sized parts...");
                 CopySplit(copier, wim, temp, target);
@@ -245,6 +276,7 @@ public class Applier
             else if (iso.NeedsEsdConvert)
             {
                 // An .esd can't be split, so convert it to .wim (every edition in it), then split that
+                Step($"Converting install.esd of {iso.FileName} to install.wim", show: false);
                 temp = MakeTemp((long)(iso.EsdBytes * IsoImage.EsdToWimGrowth * 2) + Format.MiB * 1024);
                 string tempWim = Path.Combine(temp, "install.wim");
                 var editions = WindowsEditions(esd);
@@ -338,12 +370,20 @@ public class Applier
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
+        var sw = Stopwatch.StartNew();
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start DISM.");
         var errTask = p.StandardError.ReadToEndAsync();
         string output = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
+        ToolTrace.Record("DISM", args, p.ExitCode, sw.Elapsed);
         if (p.ExitCode != 0)
-            throw new InvalidOperationException($"DISM failed (exit code {p.ExitCode}):\n{(output + errTask.Result).Trim()}");
+        {
+            string all = (output + "\n" + errTask.Result).Trim();
+            string errLine = all.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("Error", StringComparison.OrdinalIgnoreCase)) ?? "";
+            throw new StepFailedException($"DISM failed (exit code {p.ExitCode}). {errLine}".Trim(),
+                $"Tool: DISM (exit code {p.ExitCode})\r\nCommand: dism.exe {args}\r\nOutput:\r\n{all}\r\n" +
+                "(DISM's own log: C:\\Windows\\Logs\\DISM\\dism.log)");
+        }
     }
 
     /// <summary>
@@ -415,25 +455,72 @@ public class Applier
         return ms.ToArray();
     }
 
+    void WriteLogHeader(StickPlan plan)
+    {
+        var sb = new StringBuilder();
+        sb.Append("---- Details\r\n");
+        sb.Append($"Windows: {Environment.OSVersion.VersionString} ({(Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit")})\r\n");
+        sb.Append($"Program: {Environment.ProcessPath}\r\n");
+        sb.Append($"USB drive: disk {plan.Disk.Number}, {plan.Disk.Name}, {plan.Disk.SizeBytes:N0} bytes\r\n");
+        sb.Append($"Mode: {(plan.Fresh ? "new stick (erase everything)" : "change existing stick")}\r\n");
+        if (!plan.Fresh)
+            foreach (var r in plan.Removed) sb.Append($"Remove: {r.MenuName} ({r.IsoFileName}, partition {r.PartitionGuid})\r\n");
+        for (int i = 0; i < plan.Entries.Count; i++)
+        {
+            var e = plan.Entries[i];
+            sb.Append($"Menu {i + 1}: \"{e.MenuName}\" - {(e.IsNew ? "new" : e.IsReplace ? "replace" : "unchanged")}\r\n");
+            if (e.NewIso is { } iso)
+                sb.Append($"    ISO: {iso.Path}\r\n" +
+                          $"    {iso.TypeText}, files {iso.ContentBytes:N0} bytes, label \"{iso.VolumeLabel}\"" +
+                          (iso.WimBytes > 0 ? $", install.wim {iso.WimBytes:N0}" : "") +
+                          (iso.EsdBytes > 0 ? $", install.esd {iso.EsdBytes:N0}" : "") +
+                          $", SHA-256 {Format.Hash(iso.HashStatus).ToLowerInvariant()}\r\n");
+        }
+        try
+        {
+            var temp = new DriveInfo(Path.GetPathRoot(Path.GetTempPath())!);
+            sb.Append($"Temp folder: {Path.GetTempPath()} ({temp.AvailableFreeSpace:N0} bytes free)\r\n");
+        }
+        catch { /* not essential */ }
+        sb.Append("---- Steps (lines starting [PowerShell], [diskpart] or [DISM] are the Windows tools run)\r\n");
+        lock (logText) logText.Append(sb);
+    }
+
+    void WriteFailure(Exception ex)
+    {
+        var sb = new StringBuilder();
+        sb.Append("\r\n==================== BUILD FAILED ====================\r\n");
+        sb.Append($"Failed while: {step}\r\n");
+        sb.Append($"Reason: {ex.Message}\r\n");
+        sb.Append($"Error type: {ex.GetType().FullName}\r\n");
+        if (ex is StepFailedException sf) sb.Append("\r\n---- What Windows reported\r\n").Append(sf.Details).Append("\r\n");
+        sb.Append("\r\n---- Technical details\r\n").Append(ex).Append("\r\n");
+        sb.Append("======================================================\r\n");
+        lock (logText) logText.Append(sb);
+    }
+
     void SaveLog(string? bootRoot, bool ok)
     {
-        if (bootRoot == null || !Directory.Exists(bootRoot))
-        {
-            Log?.Invoke("(The log could not be saved to the stick: the stick's boot partition wasn't created.)");
-            return;
-        }
+        string name = $"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(ok ? "" : "_FAILED")}.log";
+        string text;
+        lock (logText) text = logText.ToString();
+
+        // Next to the .exe, so there's always a log, even if the stick couldn't be written
+        LogFilePath = LogFiles.Save(name, text);
+        Log?.Invoke(LogFilePath != null ? $"Log saved: {LogFilePath}" : "(The log could not be saved next to the program.)");
+
+        // A copy on the stick, when its boot partition exists
+        if (bootRoot == null || !Directory.Exists(bootRoot)) return;
         try
         {
             string dir = Path.Combine(bootRoot, StickStore.LogsFolder);
             Directory.CreateDirectory(dir);
-            string file = Path.Combine(dir, $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(ok ? "" : "_FAILED")}.log");
-            File.WriteAllText(file, logText.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dir, name), text, new UTF8Encoding(false));
             DiskService.Flush(new[] { bootRoot[..1] });
-            Log?.Invoke($"Log saved on the stick: {Path.Combine(StickStore.LogsFolder, Path.GetFileName(file))}");
         }
         catch (Exception ex)
         {
-            Log?.Invoke("(The log could not be saved to the stick: " + ex.Message + ")");
+            Log?.Invoke("(The log could not be copied to the stick: " + ex.Message + ")");
         }
     }
 

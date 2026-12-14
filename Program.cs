@@ -38,9 +38,20 @@ static class Program
 
     static void ShowError(Exception ex)
     {
+        string? log = null;
         try
         {
-            MessageBox.Show($"Something went wrong:\n\n{ex.Message}\n\nIf this keeps happening, note what you were doing and report it.",
+            string text = $"MultiBoot USB Builder {MultiBootUSB.Updates.UpdateService.CurrentVersion}\r\n" +
+                          $"Windows: {Environment.OSVersion.VersionString}\r\n" +
+                          $"Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss}\r\n\r\nUnexpected error:\r\n{ex}\r\n" +
+                          (ex is MultiBootUSB.Core.StepFailedException sf ? "\r\nWhat Windows reported:\r\n" + sf.Details + "\r\n" : "");
+            log = MultiBootUSB.Core.LogFiles.Save($"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_ERROR.log", text);
+        }
+        catch { /* still show the message */ }
+        try
+        {
+            MessageBox.Show($"Something went wrong:\n\n{ex.Message}" +
+                            (log != null ? $"\n\nDetails are saved here:\n{log}" : ""),
                 "MultiBoot USB Builder", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         catch { /* nothing more we can do */ }

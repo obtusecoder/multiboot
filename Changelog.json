@@ -4,6 +4,7 @@
     "date": "2026-12-14",
     "changes": [
       "The Help menu is now at the top right of the window.",
+      "Every build or change saves a log in the same folder as MultiBootUSB.exe (and a copy on the stick). If it fails, the log says which step failed, why, and exactly what Windows reported, and the error message offers to open it.",
       "Faster: small files on Windows ISOs are read once instead of twice; the ISO's SHA-256 is worked out while the ISO is being checked, with bigger reads; converting install.esd skips a second full read; fewer PowerShell steps.",
       "Fixed: buttons could become clickable while a drive was still being read.",
       "Fixed: an unexpected error now shows a message instead of closing the app.",

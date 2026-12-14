@@ -579,9 +579,15 @@ public class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "That didn't finish:\n\n" + ex.Message +
-                "\n\nThe stick's menu only lists ISOs that were written and checked in full.",
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            string where = applier.LogFilePath != null
+                ? $"\n\nThe log, with exactly what failed, is saved here:\n{applier.LogFilePath}"
+                : "";
+            var answer = MessageBox.Show(this, "That didn't finish:\n\n" + ex.Message +
+                "\n\nThe stick's menu only lists ISOs that were written and checked in full." + where +
+                (applier.LogFilePath != null ? "\n\nOpen the log now?" : ""),
+                Text, applier.LogFilePath != null ? MessageBoxButtons.YesNo : MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (answer == DialogResult.Yes && applier.LogFilePath != null)
+                try { Process.Start(new ProcessStartInfo { FileName = applier.LogFilePath, UseShellExecute = true }); } catch { /* no text viewer */ }
         }
         finally
         {

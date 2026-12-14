@@ -94,17 +94,21 @@ Get-Partition -DiskNumber {disk} -ErrorAction SilentlyContinue | Remove-Partitio
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             using var p = System.Diagnostics.Process.Start(psi) ?? throw new InvalidOperationException("Could not start diskpart.");
             var errTask = p.StandardError.ReadToEndAsync();
             string output = p.StandardOutput.ReadToEnd();
             p.WaitForExit();
+            ToolTrace.Record("diskpart", script.Replace("\n", "; ").Trim(' ', ';'), p.ExitCode, sw.Elapsed);
             if (p.ExitCode != 0)
             {
                 // diskpart's useful line is "DiskPart has encountered an error: ..." or a VDS error
                 var lines = (output + "\n" + errTask.Result).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
                 var useful = lines.Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)).ToList();
                 string msg = string.Join(" ", (useful.Count > 0 ? useful : lines.TakeLast(3)));
-                throw new InvalidOperationException($"diskpart couldn't erase the USB drive (exit code {p.ExitCode}): {msg}");
+                throw new StepFailedException($"diskpart couldn't erase the USB drive (exit code {p.ExitCode}): {msg}",
+                    $"Tool: diskpart (exit code {p.ExitCode})\r\nScript:\r\n    {script.Replace("\n", "\r\n    ").TrimEnd()}\r\n" +
+                    $"Output:\r\n{output}\r\nError output:\r\n{errTask.Result}");
             }
         }
         finally
