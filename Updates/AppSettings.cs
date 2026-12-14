@@ -1,54 +1,84 @@
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace MultiBootUSB.Updates;
 
 /// <summary>
-/// The app's own settings. Kept next to the .exe (MultiBootUSB.settings.json) so the tool
-/// stays portable; if that folder can't be written to, they go in %LOCALAPPDATA%\MultiBootUSB.
+/// The app's own settings, kept in the Windows registry under
+/// HKEY_CURRENT_USER\Software\MultiBootUSB, so no file sits next to the .exe.
+/// Settings from older versions (MultiBootUSB.settings.json) are moved there and the file removed.
 /// </summary>
 public class AppSettings
 {
     public bool CheckUpdates { get; set; } = true;
     public string? LastVersion { get; set; }
 
-    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    static string? path;
+    const string KeyPath = @"Software\MultiBootUSB";
+
+    /// <summary>True when settings were already saved before this run (so this isn't a first run).</summary>
     public static bool Existed { get; private set; }
 
     static string ExeDir => Path.GetDirectoryName(Environment.ProcessPath ?? AppContext.BaseDirectory)!;
 
-    static string PortablePath => Path.Combine(ExeDir, "MultiBootUSB.settings.json");
-    static string FallbackPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MultiBootUSB", "settings.json");
+    /// <summary>Where versions 0.2.0-0.2.4 kept the settings.</summary>
+    static readonly string[] OldFiles =
+    {
+        Path.Combine(ExeDir, "MultiBootUSB.settings.json"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MultiBootUSB", "settings.json"),
+    };
 
     public static AppSettings Load()
     {
-        foreach (var p in new[] { PortablePath, FallbackPath })
+        var s = new AppSettings();
+        try
         {
-            try
+            using var key = Registry.CurrentUser.OpenSubKey(KeyPath);
+            if (key != null)
             {
-                if (!File.Exists(p)) continue;
-                path = p;
                 Existed = true;
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(p)) ?? new AppSettings();
+                s.CheckUpdates = key.GetValue("CheckUpdates") is not int i || i != 0;
+                s.LastVersion = key.GetValue("LastVersion") as string;
             }
-            catch { /* unreadable: start with defaults */ }
         }
-        return new AppSettings();
+        catch { /* registry not readable: use defaults */ }
+
+        MigrateOldFile(s);
+        return s;
     }
 
     public void Save()
     {
-        foreach (var p in path != null ? new[] { path } : new[] { PortablePath, FallbackPath })
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(KeyPath);
+            key.SetValue("CheckUpdates", CheckUpdates ? 1 : 0, RegistryValueKind.DWord);
+            if (LastVersion != null) key.SetValue("LastVersion", LastVersion, RegistryValueKind.String);
+        }
+        catch { /* settings are a convenience; the app works without them */ }
+    }
+
+    /// <summary>Moves settings from an older version's file into the registry, then deletes the file.</summary>
+    static void MigrateOldFile(AppSettings s)
+    {
+        foreach (var file in OldFiles)
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
-                File.WriteAllText(p, JsonSerializer.Serialize(this, Json));
-                path = p;
-                return;
+                if (!File.Exists(file)) continue;
+                if (!Existed)
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("CheckUpdates", out var cu) && cu.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        s.CheckUpdates = cu.GetBoolean();
+                    if (root.TryGetProperty("LastVersion", out var lv) && lv.ValueKind == JsonValueKind.String)
+                        s.LastVersion = lv.GetString();
+                    Existed = true;
+                    s.Save();
+                }
+                File.Delete(file);
             }
-            catch { /* try the next place */ }
+            catch { /* leave it; it's harmless */ }
         }
     }
 }

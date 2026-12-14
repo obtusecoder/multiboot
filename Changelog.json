@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.2.5",
+    "date": "2026-12-14",
+    "changes": [
+      "Settings are now kept in the Windows registry (HKEY_CURRENT_USER\\Software\\MultiBootUSB) instead of a file next to the .exe. Existing settings are moved over and the old MultiBootUSB.settings.json file is removed."
+    ]
+  },
+  {
     "version": "0.2.4",
     "date": "2026-12-14",
     "changes": [

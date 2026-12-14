@@ -61,7 +61,8 @@ The app checks this repository's releases (5 seconds after opening, then every 6
 **Version X is available: Update now** at the bottom of the window. Updating downloads the new .exe,
 checks its size and SHA-256, swaps it in place of the old one and restarts. **Help** has
 "Check for updates now", the automatic check on/off switch, and What's new.
-Settings are kept next to the .exe in `MultiBootUSB.settings.json`.
+Settings are kept in the registry under `HKEY_CURRENT_USER\Software\MultiBootUSB`, so nothing but
+the .exe (and its logs) sits in its folder.
 
 ## How the stick is laid out
 
