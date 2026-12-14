@@ -101,7 +101,7 @@ public class ToolsDialog : Form
         slider.Minimum = (int)Math.Ceiling(minGb * 2);    // half-GB steps
         slider.Maximum = Math.Max(slider.Minimum, (int)Math.Floor(maxGb * 2));
         slider.LargeChange = Math.Max(1, (slider.Maximum - slider.Minimum) / 10);
-        long start = plan.ToolsBytes > 0 ? plan.ToolsBytes : DefaultSize();
+        long start = plan.ToolsBytes > 0 ? plan.ToolsBytes : SuggestedSize();
         sizeBox.Value = Math.Clamp(Math.Round(start / GB, 1), sizeBox.Minimum, sizeBox.Maximum);
         slider.Value = Math.Clamp((int)Math.Round(sizeBox.Value * 2), slider.Minimum, slider.Maximum);
         rangeLabel.Text = canHave ? $"from {minGb:0.#} to {maxGb:0.#} GB" : "no room left at the end of the stick";
@@ -149,7 +149,7 @@ public class ToolsDialog : Form
     }
 
     // A suggestion for a new tools partition: a quarter of what's left, between 1 and 32 GB
-    long DefaultSize() => Math.Clamp(maxBytes / 4, Math.Min(maxBytes, 1024L * Format.MiB), 32L * 1024 * Format.MiB);
+    long SuggestedSize() => Math.Clamp(maxBytes / 4, Math.Min(maxBytes, 1024L * Format.MiB), 32L * 1024 * Format.MiB);
 
     long Chosen => useBox.Checked ? (long)(sizeBox.Value * GB) / Format.MiB * Format.MiB : 0;
 
