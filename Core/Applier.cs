@@ -458,16 +458,15 @@ public class Applier
     }
 
     /// <summary>
-    /// FAT32 volume label: the ISO's own label where possible (some Linux ISOs look for it),
-    /// in capitals and cut to the 11-character FAT limit.
+    /// FAT32 volume label: the ISO's own label where possible (some Linux ISOs look for it).
+    /// FAT32 allows 11 characters, so spaces, dots and other symbols are left out rather than
+    /// replaced, to keep as much of the name and version as possible:
+    /// "Ubuntu 26.04.1 L" becomes UBUNTU26041. Windows shows FAT32 labels in capitals.
     /// </summary>
     public static string FatLabel(IsoImage iso)
     {
         string src = string.IsNullOrWhiteSpace(iso.VolumeLabel) ? iso.DefaultMenuName : iso.VolumeLabel;
-        var chars = src.ToUpperInvariant()
-            .Select(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-' ? c : '_')
-            .ToArray();
-        string label = new string(chars);
+        string label = new string(src.ToUpperInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
         if (label.Length == 0) label = "ISO";
         return label.Length > 11 ? label[..11] : label;
     }

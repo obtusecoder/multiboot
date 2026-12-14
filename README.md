@@ -84,7 +84,8 @@ Unsigned boot files are refused.
   Windows). Windows Setup reads split images automatically. Newer ISOs with an `install.esd` over
   4 GB (e.g. Windows 11 26H2) have it converted to `install.wim` first (every edition kept), then
   split. That needs free space on the PC of about 3 times the .esd size and takes 10-30 minutes.
-- FAT32 labels are at most 11 capital letters. Linux ISOs that find their files by label (e.g.
+- FAT32 labels are at most 11 capital letters, so spaces, dots and symbols are left out
+  ("Ubuntu 26.04.1 L" becomes UBUNTU26041). Linux ISOs that find their files by label (e.g.
   Fedora) have the label updated in their boot config files on the stick.
 
 ## Releasing a new version
