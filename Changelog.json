@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.2.4",
+    "date": "",
+    "changes": [
+      "The Help menu is now at the top right of the window."
+    ]
+  },
+  {
     "version": "0.2.3",
     "date": "2026-12-14",
     "changes": [

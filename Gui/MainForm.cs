@@ -76,7 +76,7 @@ public class MainForm : Form
 
         // ---- menu bar
         var menu = new MenuStrip();
-        var help = new ToolStripMenuItem("Help");
+        var help = new ToolStripMenuItem("Help") { Alignment = ToolStripItemAlignment.Right };
         help.DropDownItems.Add("Check for updates now", null, async (_, _) => await CheckForUpdates(manual: true));
         help.DropDownItems.Add(autoCheckItem);
         help.DropDownItems.Add("What's new", null, (_, _) => ShowWhatsNew(Changelog.Load(), "What's new"));
