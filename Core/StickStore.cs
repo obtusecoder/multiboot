@@ -9,6 +9,34 @@ public static class StickStore
     public const string ManifestPath = @"mbusb\stick.json";
     public const string LogsFolder = @"mbusb\logs";
 
+    /// <summary>Per-ISO list of every file written and its SHA-256, used by Check stick.</summary>
+    public const string HashesFolder = @"mbusb\hashes";
+    public static string HashFile(string bootRoot, string entryId) => Path.Combine(bootRoot, HashesFolder, entryId + ".sha256");
+
+    /// <summary>Saves "sha256 size relative/path" lines (paths relative to the ISO's partition).</summary>
+    public static void SaveHashes(string bootRoot, string entryId, string partitionRoot, IEnumerable<WrittenFile> files)
+    {
+        var lines = files.Select(f => $"{f.Sha256} {f.Length} {Path.GetRelativePath(partitionRoot, f.Path).Replace(Path.DirectorySeparatorChar, '/')}");
+        string path = HashFile(bootRoot, entryId);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllLines(path, lines);
+    }
+
+    /// <summary>Reads a hash list back as files on the partition. Null if this ISO has none (written before 0.4.0).</summary>
+    public static List<WrittenFile>? LoadHashes(string bootRoot, string entryId, string partitionRoot)
+    {
+        string path = HashFile(bootRoot, entryId);
+        if (!File.Exists(path)) return null;
+        var list = new List<WrittenFile>();
+        foreach (var line in File.ReadAllLines(path))
+        {
+            var parts = line.Split(' ', 3);
+            if (parts.Length == 3 && long.TryParse(parts[1], out long len))
+                list.Add(new WrittenFile(Path.Combine(partitionRoot, parts[2].Replace('/', Path.DirectorySeparatorChar)), len, parts[0]));
+        }
+        return list;
+    }
+
     public static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     /// <summary>A stick that was opened: its contents and its boot partition.</summary>

@@ -58,6 +58,13 @@ After a build, change or boot menu update:
 Nothing on a USB stick can switch AutoPlay off (Windows ignores autorun.inf on USB drives); on
 other PCs, set AutoPlay for removable drives to "Take no action".
 
+### Check stick
+
+**Check stick** reads every file on the stick back (bypassing Windows' cache) and compares it with the
+SHA-256 recorded when it was written (`mbusb\hashes` on the boot partition), so a failing USB drive
+shows up before you need it. ISOs written before version 0.4.0 have no record; replace one with the
+same ISO to enable checking it.
+
 ### Logs
 
 Each build or change saves a log in the same folder as `MultiBootUSB.exe`

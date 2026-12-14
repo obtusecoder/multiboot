@@ -13,6 +13,9 @@ public static class CliApp
   MultiBootUSB --disk <n> --show
       Show what's on a MultiBoot stick, with each entry's number.
 
+  MultiBootUSB --disk <n> --check
+      Read everything on the stick back and compare it with what was written.
+
   MultiBootUSB --disk <n> --update-boot
       Rewrite only the stick's boot menu and boot files with this version's.
       No ISO is touched.
@@ -39,6 +42,7 @@ public static class CliApp
       --move <entry> <position>   move an existing entry
       --default <position>        entry that starts by default
       --timeout <seconds|off>     countdown before the default starts (off = wait)
+      --title ""<text>""            title at the top of the boot menu
 
   --yes        don't ask ""type YES to continue""
   Ctrl+C       while building: stop at the next safe point (finished ISOs stay on the stick)
@@ -63,7 +67,8 @@ public static class CliApp
             if (Has(args, "--list")) return ListDisks();
 
             int? diskNo = null;
-            bool fresh = false, show = false, yes = false, updateBoot = false;
+            bool fresh = false, show = false, yes = false, updateBoot = false, check = false;
+            string? title = null;
             var adds = new List<AddOp>();
             var removes = new List<int>();
             var replaces = new List<(int Entry, AddOp Op)>();
@@ -85,6 +90,8 @@ public static class CliApp
                     case "--new": fresh = true; break;
                     case "--show": show = true; break;
                     case "--update-boot": updateBoot = true; break;
+                    case "--check": check = true; break;
+                    case "--title": title = Next("a title"); break;
                     case "--yes": yes = true; break;
                     case "--cli": break;
                     case "--add":
@@ -132,6 +139,15 @@ public static class CliApp
             }
             if (!fresh && opened == null)
                 return Fail($"{disk} is not a MultiBoot stick. Use --new to erase it and build one.");
+            if (check)
+            {
+                var checker = new Applier();
+                checker.Log += Console.WriteLine;
+                var results = checker.CheckStick(disk, opened!);
+                Console.WriteLine();
+                foreach (var r in results) Console.WriteLine($"{(r.Ok ? "OK     " : "PROBLEM")} {r.MenuName}: {r.Result}");
+                return results.All(r => r.Ok) ? 0 : 3;
+            }
             if (updateBoot)
             {
                 if (fresh || adds.Count > 0 || removes.Count > 0 || replaces.Count > 0 || renames.Count > 0 || moves.Count > 0)
@@ -177,6 +193,7 @@ public static class CliApp
                 if (d < 1 || d > plan.Entries.Count) throw new ArgumentException($"--default must be between 1 and {plan.Entries.Count}.");
                 plan.DefaultEntryId = plan.Entries[d - 1].Id;
             }
+            if (title != null) plan.MenuTitle = title;
             if (timeout != null)
             {
                 if (timeout.Equals("off", StringComparison.OrdinalIgnoreCase)) plan.TimeoutSeconds = null;
@@ -317,6 +334,7 @@ public static class CliApp
             if (e.Editions.Count > 0) Console.WriteLine($"       Windows editions: {string.Join(", ", e.Editions)}");
         }
         Console.WriteLine(m.TimeoutSeconds is int t ? $"Countdown: {t} seconds" : "Countdown: off (waits for a choice)");
+        Console.WriteLine($"Menu title: {m.MenuTitle}");
     }
 
     static void PrintPlan(StickPlan plan)

@@ -108,6 +108,113 @@ public class Applier
         }
     }
 
+    /// <summary>Result of Check stick, one line per ISO.</summary>
+    public record CheckLine(string MenuName, string Result, bool Ok);
+
+    /// <summary>
+    /// Reads every file on the stick back (bypassing Windows' cache) and compares it with the
+    /// SHA-256 recorded when it was written. Catches a failing USB drive before it's needed.
+    /// </summary>
+    public List<CheckLine> CheckStick(UsbDisk disk, StickStore.OpenStick stick, CancellationToken ct = default)
+    {
+        var results = new List<CheckLine>();
+        string? bootRoot = null;
+        bool ok = false, cancelled = false;
+        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say($"Checking the stick on {disk} (reading everything back)");
+        lock (logText) logText.Append($"---- Details\r\nWindows: {Environment.OSVersion.VersionString}\r\nUSB drive: disk {disk.Number}, {disk.Name}\r\n" +
+                                      $"Stick written by version {stick.Manifest.ToolVersion}, {stick.Manifest.Entries.Count} ISO(s)\r\n---- Steps\r\n");
+        ToolTrace.Line = line => { lock (logText) logText.Append(line + "\r\n"); };
+        try
+        {
+            Step("Checking the USB drive is still the one chosen", show: false);
+            CheckSameDisk(disk);
+            Step("Opening the stick's boot partition", show: false);
+            bootRoot = DiskService.EnsureLetter(disk.Number, stick.BootPartition.Guid).Letter + @":\";
+
+            // The boot files are this version's or an earlier one's, so they're checked as readable, plus
+            // the signed ones against this version's copies when they match in size
+            Step("Checking the boot files");
+            SetActivity("Checking the boot files", false);
+            var bootFiles = new[] { "BOOTX64.EFI", "grubx64.efi", "mmx64.efi", "grub.cfg" }
+                .Select(n => Path.Combine(bootRoot, @"EFI\BOOT", n)).ToList();
+            var missing = bootFiles.Where(f => !File.Exists(f)).Select(Path.GetFileName).ToList();
+            results.Add(missing.Count == 0
+                ? new CheckLine("Boot menu", "Boot files present", true)
+                : new CheckLine("Boot menu", $"Missing: {string.Join(", ", missing)}. Use Update boot menu.", false));
+
+            // Work out how much there is to read, for the progress bar
+            var lists = new List<(StickEntry Entry, string Root, List<WrittenFile> Files)>();
+            foreach (var e in stick.Manifest.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var part = stick.Partitions.FirstOrDefault(p => p.Guid.Equals(e.PartitionGuid, StringComparison.OrdinalIgnoreCase));
+                if (part == null) { results.Add(new CheckLine(e.MenuName, "Its partition is missing from the stick", false)); continue; }
+                string root = DiskService.EnsureLetter(disk.Number, e.PartitionGuid).Letter + @":\";
+                var files = StickStore.LoadHashes(bootRoot, e.Id, root);
+                if (files == null)
+                {
+                    results.Add(new CheckLine(e.MenuName, "Can't check: written before version 0.4.0 (no record of its files). Replace it with the same ISO to enable checking.", true));
+                    continue;
+                }
+                lists.Add((e, root, files));
+            }
+
+            long total = Math.Max(1, lists.Sum(l => l.Files.Sum(f => f.Length)));
+            long doneBytes = 0;
+            for (int i = 0; i < lists.Count; i++)
+            {
+                var (e, root, files) = lists[i];
+                Step($"Checking \"{e.MenuName}\" ({files.Count} files)");
+                itemBase = doneBytes;
+                itemTotal = files.Sum(f => f.Length);
+                SetActivity($"Checking {i + 1} of {lists.Count}: {e.MenuName}", true);
+                long baseBytes = doneBytes;
+                var bad = FileCopier.Verify(files, b => Report(baseBytes + b, total), Say, f => SetDetail(Path.GetRelativePath(root, f)), ct);
+                doneBytes += itemTotal;
+                if (bad.Count == 0)
+                {
+                    results.Add(new CheckLine(e.MenuName, $"OK ({files.Count} files, {Format.Size(itemTotal)})", true));
+                    Say($"    OK: {files.Count} files match.");
+                }
+                else
+                {
+                    results.Add(new CheckLine(e.MenuName, $"{bad.Count} file(s) don't match (first: {Path.GetRelativePath(root, bad[0].Split(" (")[0])}). " +
+                                                          "Replace this ISO; if it happens again, the USB drive may be failing.", false));
+                    Say($"    {bad.Count} file(s) DON'T MATCH what was written:");
+                    foreach (var b in bad.Take(20)) Say("      " + b);
+                }
+            }
+
+            Progress?.Invoke(100);
+            statusWork = statusTotal;
+            SetActivity("Done", false);
+            int problems = results.Count(r => !r.Ok);
+            Say(problems == 0 ? "Check finished: everything matches." : $"Check finished: {problems} problem(s) found.");
+            ok = problems == 0;
+            return results;
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+            Say($"CANCELLED while: {step}");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Say($"FAILED while: {step}");
+            Say("Reason: " + ex.Message);
+            WriteFailure(ex);
+            throw;
+        }
+        finally
+        {
+            ToolTrace.Line = null;
+            SaveLog(null, ok, cancelled, "CHECK");
+            try { DiskService.RemoveDriveLetters(disk.Number); } catch { /* best effort */ }
+        }
+    }
+
     public void Apply(StickPlan plan, CancellationToken ct = default)
     {
         string? bootRoot = null;
@@ -137,6 +244,7 @@ public class Applier
                 ? new StickManifest { StickId = StickPlan.NewId() }
                 : Clone(plan.Opened!.Manifest);
             manifest.TimeoutSeconds = plan.TimeoutSeconds;
+            manifest.MenuTitle = GrubConfig.CleanTitle(plan.MenuTitle);
             manifest.DefaultEntryId = plan.EffectiveDefault;
 
             // Entries done so far (untouched ones count as done)
@@ -182,6 +290,7 @@ public class Applier
                     Step($"Removing \"{r.MenuName}\" ({r.IsoFileName})");
                     SetActivity($"Removing {r.MenuName}", false);
                     DiskService.RemovePartition(disk, r.PartitionGuid);
+                    try { File.Delete(StickStore.HashFile(bootRoot, r.Id)); } catch { /* not there */ }
                 }
             }
 
@@ -208,7 +317,7 @@ public class Applier
                 string what = $"{i + 1} of {writes.Count}: {GrubConfig.CleanName(e.MenuName)}";
                 Say($"    SHA-256 {iso.Sha256}: {HashLine(iso)}");
 
-                done[e.Id] = WriteOne(plan, e, iso, label, what, ct)!;
+                done[e.Id] = WriteOne(plan, e, iso, label, what, bootRoot, ct)!;
                 Step($"Adding {iso.FileName} to the boot menu", show: false);
                 SaveMenu(bootRoot, manifest, plan, done);
             }
@@ -325,7 +434,7 @@ public class Applier
     /// partition at the size it really needs, copies the files and reads them back.
     /// If it's cancelled or fails, the unfinished partition is removed again.
     /// </summary>
-    StickEntry? WriteOne(StickPlan plan, PlanEntry e, IsoImage iso, string label, string what, CancellationToken ct)
+    StickEntry? WriteOne(StickPlan plan, PlanEntry e, IsoImage iso, string label, string what, string bootRoot, CancellationToken ct)
     {
         int disk = plan.Disk.Number;
         bool touchedOld = false;
@@ -483,6 +592,8 @@ public class Applier
                     $"{bad.Count} file(s) read back from the USB drive don't match what was written " +
                     $"(first: {bad[0]}). The USB drive may be faulty.");
             Say($"    Verified {copier.Written.Count} files.");
+            // Kept on the stick so Check stick can re-read everything later
+            StickStore.SaveHashes(bootRoot, e.Id, target, copier.Written);
 
             complete = true;
             return new StickEntry
@@ -759,9 +870,10 @@ public class Applier
         lock (logText) logText.Append(sb);
     }
 
-    void SaveLog(string? bootRoot, bool ok, bool cancelled)
+    void SaveLog(string? bootRoot, bool ok, bool cancelled, string? kind = null)
     {
-        string name = $"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(ok ? "" : cancelled ? "_CANCELLED" : "_FAILED")}.log";
+        string name = $"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(kind != null ? "_" + kind : "")}" +
+                      $"{(ok ? "" : cancelled ? "_CANCELLED" : kind == "CHECK" ? "_PROBLEMS" : "_FAILED")}.log";
         string text;
         lock (logText) text = logText.ToString();
 

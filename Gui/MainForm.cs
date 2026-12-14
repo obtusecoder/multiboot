@@ -37,6 +37,9 @@ public class MainForm : Form
     readonly ComboBox defaultBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     readonly CheckBox countdownCheck = new() { Text = "Start it automatically after", AutoSize = true, Margin = new Padding(16, 6, 0, 0) };
     readonly NumericUpDown countdownSeconds = new() { Minimum = 0, Maximum = 600, Value = 10, Width = 60 };
+    readonly TextBox titleBox = new() { Width = 200, MaxLength = 60 };
+    readonly Button checkButton = new() { Text = "Check stick", AutoSize = true, Visible = false };
+    bool checkingStick;
     readonly Label spaceLabel = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
 
     // --- run
@@ -120,7 +123,8 @@ public class MainForm : Form
         Row(diskRow);
 
         var modeRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
-        modeRow.Controls.AddRange(new Control[] { modeLabel, bootMenuButton, freshButton });
+        modeRow.Controls.AddRange(new Control[] { modeLabel, checkButton, bootMenuButton, freshButton });
+        tips.SetToolTip(checkButton, "Reads everything on the stick back and compares it with what was written,\nto catch a failing USB drive before you need it.");
         tips.SetToolTip(bootMenuButton, "Rewrites only the stick's boot menu and boot files with this version's.\nNo ISO is touched; takes a few seconds.");
         Row(modeRow);
 
@@ -136,6 +140,8 @@ public class MainForm : Form
         menuRow.Controls.Add(countdownCheck);
         menuRow.Controls.Add(countdownSeconds);
         menuRow.Controls.Add(new Label { Text = "seconds", AutoSize = true, Margin = new Padding(3, 7, 3, 0) });
+        menuRow.Controls.Add(new Label { Text = "Menu title:", AutoSize = true, Margin = new Padding(16, 7, 3, 0) });
+        menuRow.Controls.Add(titleBox);
         Row(menuRow);
         Row(spaceLabel);
 
@@ -164,6 +170,13 @@ public class MainForm : Form
         diskBox.SelectedIndexChanged += (_, _) => { if (!loadingUi) OpenSelectedDisk(); };
         freshButton.Click += (_, _) => StartFresh();
         bootMenuButton.Click += (_, _) => UpdateBootMenu();
+        checkButton.Click += (_, _) => CheckStick();
+        titleBox.TextChanged += (_, _) =>
+        {
+            if (loadingUi || plan == null) return;
+            plan.MenuTitle = titleBox.Text;
+            UpdateButtons();
+        };
         addButton.Click += (_, _) => AddIsos();
         replaceButton.Click += (_, _) => ReplaceSelected();
         removeButton.Click += (_, _) => RemoveSelected();
@@ -530,6 +543,7 @@ public class MainForm : Form
                 }
                 defaultBox.SelectedItem = defaultBox.Items.Cast<DefaultItem>().FirstOrDefault(d => d.Entry.Id == plan.EffectiveDefault);
                 countdownCheck.Checked = plan.TimeoutSeconds != null;
+                titleBox.Text = plan.MenuTitle;
                 if (plan.TimeoutSeconds is int t) countdownSeconds.Value = Math.Clamp(t, 0, 600);
             }
             list.EndUpdate();
@@ -560,7 +574,7 @@ public class MainForm : Form
     {
         var e = Selected;
         bool have = plan != null && !busy;
-        foreach (var c in new Control[] { diskBox, refreshButton, list, defaultBox, countdownCheck, cliButton })
+        foreach (var c in new Control[] { diskBox, refreshButton, list, defaultBox, countdownCheck, cliButton, titleBox })
             c.Enabled = !busy;
         addButton.Enabled = have;
         replaceButton.Enabled = have && e != null;
@@ -576,6 +590,8 @@ public class MainForm : Form
         freshButton.Enabled = !busy;
         // Applying changes updates the boot menu too, so this is for sticks with nothing else to change
         bootMenuButton.Visible = plan is { Fresh: false };
+        checkButton.Visible = plan is { Fresh: false };
+        checkButton.Enabled = !busy && plan is { Fresh: false, HasChanges: false };
         bootMenuButton.Enabled = !busy && plan is { Fresh: false, HasChanges: false };
 
         applyButton.Text = plan is { Fresh: false } ? "Apply changes" : "Build USB";
@@ -768,9 +784,70 @@ public class MainForm : Form
         }
     }
 
+    async void CheckStick()
+    {
+        if (plan is not { Fresh: false, Opened: not null } p) return;
+        var applier = new Applier();
+        applier.Log += Log;
+        applier.Progress += pct => Ui(() => progress.Value = Math.Clamp(pct, 0, 100));
+        applier.Status += info => Ui(() => ShowStatus(info));
+        cancelSource = new CancellationTokenSource();
+        var token = cancelSource.Token;
+        checkingStick = true;
+        cancelButton.Text = "Stop check";
+        cancelButton.Enabled = true;
+        cancelButton.Visible = true;
+        applyButton.Visible = false;
+        lastStatus = null;
+        speed.Reset();
+        buildClock.Restart();
+        activityClock.Restart();
+        statusTimer.Start();
+        SetBusy(true);
+        try
+        {
+            var results = await Task.Run(() => applier.CheckStick(p.Disk, p.Opened, token));
+            bool allOk = results.All(r => r.Ok);
+            string text = string.Join("\n", results.Select(r => $"{(r.Ok ? "OK" : "PROBLEM")}  {r.MenuName}: {r.Result}"));
+            MessageBox.Show(this, (allOk ? "Everything on the stick matches what was written.\n\n" : "Problems were found:\n\n") + text +
+                (applier.LogFilePath != null ? $"\n\nLog: {applier.LogFilePath}" : ""),
+                "Check stick", MessageBoxButtons.OK, allOk ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        catch (OperationCanceledException)
+        {
+            Log("Check stopped.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "The check couldn't finish:\n\n" + ex.Message +
+                (applier.LogFilePath != null ? $"\n\nLog: {applier.LogFilePath}" : ""), Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            statusTimer.Stop();
+            buildClock.Stop();
+            checkingStick = false;
+            cancelSource?.Dispose();
+            cancelSource = null;
+            cancelButton.Visible = false;
+            applyButton.Visible = true;
+            activityLabel.Text = "Check finished";
+            statsLabel.Text = $"Took {SpeedMeter.Clock(buildClock.Elapsed)}";
+            SetBusy(false);
+            if (closeWhenStopped) BeginInvoke(new Action(Close));
+        }
+    }
+
     void CancelBuild()
     {
         if (cancelSource == null || cancelSource.IsCancellationRequested) return;
+        if (checkingStick)
+        {
+            cancelSource.Cancel();
+            cancelButton.Enabled = false;
+            cancelButton.Text = "Stopping...";
+            return;
+        }
         if (MessageBox.Show(this,
                 "Stop the build?\n\nISOs that have finished stay on the stick and in its menu. The one in progress is " +
                 "stopped and its partition removed.",

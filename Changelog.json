@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.4.0",
+    "date": "2026-12-14",
+    "changes": [
+      "Menu title: set your own title for the top of the boot menu (e.g. your company's name). On the command line: --title.",
+      "Check stick: reads everything on the stick back and compares it with what was written, to catch a failing USB drive before you need it. Works for ISOs written with this version or later; earlier ones can be enabled by replacing them with the same ISO. On the command line: --check."
+    ]
+  },
+  {
     "version": "0.3.4",
     "date": "2026-12-14",
     "changes": [

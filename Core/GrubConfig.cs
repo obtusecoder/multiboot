@@ -54,7 +54,7 @@ terminal-border: ""0""
     width = 100%
     height = 20
     align = ""center""
-    text = ""MultiBoot USB""
+    text = ""{CleanTitle(m.MenuTitle)}""
     color = ""#ffffff""
 }}
 
@@ -195,6 +195,13 @@ terminal-border: ""0""
             sb.Append(c switch { '\u00DF' => "ss", '\u00E6' => "ae", '\u00C6' => "AE", '\u00F8' => "o", '\u00D8' => "O", '\u2026' => "...", _ => "?" });
         }
         return sb.ToString();
+    }
+
+    /// <summary>The boot menu title: plain characters only (it sits inside quotes in the theme); default if empty.</summary>
+    public static string CleanTitle(string? s)
+    {
+        string t = Ascii(CleanName(s)).Replace("\"", "'").Replace("\\", "/");
+        return t.Length == 0 ? StickManifest.DefaultMenuTitle : t.Length > 60 ? t[..60] : t;
     }
 
     /// <summary>Tidies a menu name typed by the user. Empty means "not allowed".</summary>

@@ -51,6 +51,7 @@ public class StickPlan
     public List<PlanEntry> Entries { get; } = new();
     public List<StickEntry> Removed { get; } = new();
     public int? TimeoutSeconds { get; set; }
+    public string MenuTitle { get; set; } = StickManifest.DefaultMenuTitle;
     public string? DefaultEntryId { get; set; }
 
     public static StickPlan NewStick(UsbDisk disk) => new() { Disk = disk, Fresh = true };
@@ -61,6 +62,7 @@ public class StickPlan
         foreach (var e in stick.Manifest.Entries)
             plan.Entries.Add(new PlanEntry { Id = e.Id, MenuName = e.MenuName, Existing = e });
         plan.TimeoutSeconds = stick.Manifest.TimeoutSeconds;
+        plan.MenuTitle = string.IsNullOrWhiteSpace(stick.Manifest.MenuTitle) ? StickManifest.DefaultMenuTitle : stick.Manifest.MenuTitle;
         plan.DefaultEntryId = stick.Manifest.DefaultEntryId;
         return plan;
     }
@@ -120,6 +122,7 @@ public class StickPlan
             if (Removed.Count > 0 || Entries.Any(e => e.NeedsWrite)) return true;
             if (!Entries.Select(e => e.Id).SequenceEqual(m.Entries.Select(e => e.Id))) return true;
             if (Entries.Any(e => e.MenuName != e.Existing!.MenuName)) return true;
+            if (GrubConfig.CleanTitle(MenuTitle) != GrubConfig.CleanTitle(m.MenuTitle)) return true;
             return TimeoutSeconds != m.TimeoutSeconds || EffectiveDefault != (m.DefaultEntryId ?? m.Entries.FirstOrDefault()?.Id);
         }
     }
