@@ -104,6 +104,21 @@ public partial class MainForm
         f.ShowStatus(new ProgressInfo("Copying 1 of 2: Win11_26H2_EnglishInternational_x64.iso", @"sources\install.swm", true, 3 * GB, 7 * GB, 3 * GB, 7 * GB));
         Shot("4-building");
 
+        // 4b. The Driver packs window (light)
+        {
+            var ds = new DriverStore { WindowsUpdate = true, StorageVersion = DriverPacks.RstVersion };
+            ds.Packs.Add(new StoredPack { Maker = "Dell", Model = "Latitude 5440", Os = "Windows 11", Bytes = 1800L << 20, IdKind = "SKU", Ids = { "0C0B" }, Folder = @"Dell\Latitude 5440" });
+            ds.Packs.Add(new StoredPack { Maker = "HP", Model = "HP EliteBook 840 G8 Notebook PC", Os = "Windows 11", Bytes = 2100L << 20, IdKind = "BOARD", Ids = { "880D" }, Folder = @"HP\HP EliteBook 840 G8 Notebook PC" });
+            using var d = new DriverPacksDialog(ds, 9L << 30, new List<StickEntry> { new() { Id = "w", MenuName = "Windows 11 24H2 LTSC", IsWindows = true } })
+                { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0) };
+            d.Show(f);
+            for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(50); }
+            using var bmp = new Bitmap(d.Width, d.Height);
+            d.DrawToBitmap(bmp, new Rectangle(0, 0, d.Width, d.Height));
+            bmp.Save(Path.Combine(folder, "4b-driver-packs.png"), System.Drawing.Imaging.ImageFormat.Png);
+            d.Close();
+        }
+
         // 5 and 6. The same in dark mode
         Theme.Force = true;
         Theme.Reload();

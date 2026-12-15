@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.8.0",
+    "date": "2026-12-15",
+    "changes": [
+      "Driver packs (new toolbar button): search Dell's, HP's and Lenovo's official catalogs by model (e.g. \"Latitude 5440\", \"EliteBook 840 G8\", \"ThinkPad T14\") and add packs to the stick. Each is downloaded from the maker, checked against the maker's published checksum, unpacked on this PC and kept on the tools partition, shared by every Windows installer on the stick.",
+      "When Windows is installed from the stick, Setup matches the PC to a pack by its BIOS IDs (Dell system ID, HP platform ID, Lenovo machine type) and installs it before the first-start screens. With no match, Windows' own drivers are used. A log is left in C:\\Windows\\Setup\\Scripts\\MultiBootUSB-drivers.log.",
+      "For custom builds and other PCs: Intel storage drivers (RST/VMD, from Intel, checked against Intel's SHA-512) so Setup can see the disk with Intel VMD on, and an option to get any drivers still missing from Windows Update after installing (a scheduled task that removes itself once it has worked).",
+      "Windows installers added from now on include the driver-pack step (Windows setup... has a tick box for it; it works with or without automatic setup). Windows installers already on the stick can be given it from the Driver packs window, which updates their Setup image (about a minute each).",
+      "Note: adding a Windows ISO now always updates its Setup image (for the driver-pack step), which adds a minute or two to the build. Untick it in Windows setup... to skip."
+    ]
+  },
+  {
     "version": "0.7.4",
     "date": "2026-12-15",
     "changes": [
