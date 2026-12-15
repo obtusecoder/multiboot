@@ -337,7 +337,11 @@ public class MainForm : Form
         }
     }
 
-    async void OpenSelectedDisk()
+    /// <param name="expectStick">
+    /// True straight after this app wrote to the drive: Windows can take a few seconds to show the new
+    /// partitions, so reading is retried before deciding it isn't a MultiBoot stick.
+    /// </param>
+    async void OpenSelectedDisk(bool expectStick = false)
     {
         if (diskBox.SelectedItem is not UsbDisk disk) { plan = null; RefreshAll(); return; }
         if (plan != null && plan.HasChanges && plan.Disk.Number != disk.Number &&
@@ -354,6 +358,12 @@ public class MainForm : Form
         try
         {
             var stick = await Task.Run(() => StickStore.TryOpen(disk.Number));
+            for (int attempt = 1; stick == null && expectStick && attempt <= 6; attempt++)
+            {
+                Log("    Waiting for Windows to show the stick's partitions...");
+                await Task.Delay(2000);
+                stick = await Task.Run(() => StickStore.TryOpen(disk.Number));
+            }
             plan = stick != null ? StickPlan.FromStick(disk, stick) : StickPlan.NewStick(disk);
             Log(stick != null
                 ? $"{disk}: MultiBoot stick with {stick.Manifest.Entries.Count} ISO(s)."
@@ -382,8 +392,11 @@ public class MainForm : Form
         }
         catch (Exception ex)
         {
+            // Never fall back to "new stick" here: that would offer to erase a stick that's only unreadable for a moment
             Log($"Could not read {disk}: {ex.Message}");
-            plan = StickPlan.NewStick(disk);
+            plan = null;
+            MessageBox.Show(this, $"Couldn't read {disk}:\n\n{ex.Message}\n\nPick the drive again in the list to retry. Nothing was changed.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -935,7 +948,7 @@ public class MainForm : Form
             }
             SetBusy(false);
             if (closeWhenStopped) BeginInvoke(new Action(Close));
-            else OpenSelectedDisk();   // show what's on the stick now
+            else OpenSelectedDisk(expectStick: finished || !thePlan.Fresh);   // show what's on the stick now (retrying while Windows catches up)
         }
     }
 
@@ -1203,7 +1216,7 @@ public class MainForm : Form
         finally
         {
             SetBusy(false);
-            OpenSelectedDisk();
+            OpenSelectedDisk(expectStick: true);
         }
     }
 

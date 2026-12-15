@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.1",
+    "date": "2026-12-15",
+    "changes": [
+      "Fix: straight after a build, the stick could be read before Windows had finished showing its new partitions, so it looked like a new drive and any change (e.g. adding a tools partition) rebuilt the whole stick. The app now waits and reads it again, and finds the stick's boot partition even when Windows hasn't reported its name yet.",
+      "Fix: if a drive can't be read for a moment, the app now says so instead of treating it as a new drive (which would have offered to erase it)."
+    ]
+  },
+  {
     "version": "0.5.0",
     "date": "2026-12-14",
     "changes": [

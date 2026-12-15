@@ -50,10 +50,28 @@ public static class StickStore
     /// Looks for a MultiBoot stick on this disk. Returns null if the disk isn't one
     /// (blank, or made by something else).
     /// </summary>
+    static bool HasManifest(int disk, PartInfo p)
+    {
+        bool borrowed = p.Letter.Length == 0;
+        try
+        {
+            var withLetter = borrowed ? DiskService.EnsureLetter(disk, p.Guid) : p;
+            return File.Exists(Path.Combine(withLetter.Letter + @":\", ManifestPath));
+        }
+        catch { return false; }
+        finally
+        {
+            if (borrowed) try { DiskService.RemoveDriveLetter(disk, p.Guid); } catch { /* harmless */ }
+        }
+    }
+
     public static OpenStick? TryOpen(int disk)
     {
         var parts = DiskService.GetPartitions(disk);
         var boot = parts.FirstOrDefault(p => p.Label.Equals(BootLabel, StringComparison.OrdinalIgnoreCase));
+        // Straight after a build Windows may not report the label yet: look inside small partitions for the stick's record
+        boot ??= parts.Where(p => p.Size <= 256 * Format.MiB && !p.IsLinuxType).OrderBy(p => p.Offset)
+                      .FirstOrDefault(p => HasManifest(disk, p));
         if (boot == null) return null;
 
         bool borrowed = boot.Letter.Length == 0;
