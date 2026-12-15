@@ -87,6 +87,24 @@ public static class DriverTest
                             Console.WriteLine($"     {where}: " + string.Join(", ", Directory.EnumerateFileSystemEntries(where).Take(12).Select(Path.GetFileName)) +
                                               $" ({Directory.EnumerateFiles(where, "*.inf", SearchOption.AllDirectories).Count()} inf below)");
                     string f2 = Path.Combine(dir, pick.FileName);
+                    // Try other ways of unpacking, to learn which one this maker's program wants
+                    if (File.Exists(f2))
+                        foreach (var (args, shell) in maker == "HP"
+                                     ? new[] { ("/s /e /f \"{0}\"", true), ("/s /e /f {0}", false), ("-s -e -f \"{0}\"", true) }
+                                     : new[] { ("/VERYSILENT /SUPPRESSMSGBOXES /DIR=\"{0}\" /EXTRACT=\"YES\"", true), ("/VERYSILENT /DIR=\"{0}\" /EXTRACT=YES", false),
+                                               ("/SILENT /SUPPRESSMSGBOXES /DIR=\"{0}\"", true) })
+                        {
+                            string t = Path.Combine(dir, maker + "-try" + Guid.NewGuid().ToString("N")[..6]);
+                            if (maker != "HP") Directory.CreateDirectory(t);
+                            var sw2 = System.Diagnostics.Stopwatch.StartNew();
+                            try
+                            {
+                                var (code, outp) = DriverCatalog.RunTool(f2, string.Format(args, t), TimeSpan.FromMinutes(15), ct, checkExit: false, shell: shell);
+                                int n = Directory.Exists(t) ? Directory.EnumerateFiles(t, "*.inf", SearchOption.AllDirectories).Count() : -1;
+                                Console.WriteLine($"     try [{string.Format(args, "DIR")}] shell={shell}: exit {code}, {sw2.Elapsed.TotalSeconds:0} s, {n} inf {outp.Trim()}");
+                            }
+                            catch (Exception ex2) { Console.WriteLine($"     try [{args}] shell={shell}: {ex2.Message}"); }
+                        }
                     if (File.Exists(f2))
                     {
                         var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(f2);

@@ -129,18 +129,21 @@ public static class DriverCatalog
     /// Runs a program and waits for it and every program it starts (makers' unpackers often hand over to a
     /// second program and exit at once); throws if it fails or takes too long.
     /// </summary>
-    public static (int Exit, string Output) RunTool(string exe, string args, TimeSpan timeout, CancellationToken ct, bool checkExit = true)
+    public static (int Exit, string Output) RunTool(string exe, string args, TimeSpan timeout, CancellationToken ct, bool checkExit = true, bool shell = false)
     {
         IntPtr job = OperatingSystem.IsWindows() ? CreateJobObject(IntPtr.Zero, null) : IntPtr.Zero;
         try
         {
-            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args)
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            })!;
+            // shell: started the way Explorer starts a program (some makers' installers need a normal window and no redirected output)
+            using var p = System.Diagnostics.Process.Start(shell
+                ? new System.Diagnostics.ProcessStartInfo(exe, args) { UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden }
+                : new System.Diagnostics.ProcessStartInfo(exe, args)
+                  {
+                      UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                  })!;
             if (job != IntPtr.Zero) AssignProcessToJobObject(job, p.Handle);
-            var outTask = p.StandardOutput.ReadToEndAsync();
-            var errTask = p.StandardError.ReadToEndAsync();
+            var outTask = shell ? Task.FromResult("") : p.StandardOutput.ReadToEndAsync();
+            var errTask = shell ? Task.FromResult("") : p.StandardError.ReadToEndAsync();
             var until = DateTime.UtcNow + timeout;
             bool Running()
             {
