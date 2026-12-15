@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.7.1",
+    "date": "2026-12-15",
+    "changes": [
+      "The window now opens wider (1400 x 870, a wide rectangle instead of nearly square), so the ISO list has more room. On smaller screens it opens to fit the screen.",
+      "Help has moved to the bottom-right corner, next to the version number, and the menu bar it sat on has gone, leaving more room for the window's contents."
+    ]
+  },
+  {
     "version": "0.7.0",
     "date": "2026-12-15",
     "changes": [

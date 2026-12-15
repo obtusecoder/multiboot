@@ -115,7 +115,9 @@ public partial class MainForm : Form
         Text = "MultiBoot USB Builder";
         Font = Theme.Body;
         MinimumSize = new Size(940, 700);
-        Size = new Size(1180, 860);
+        // A wide rectangle (about 16:10) rather than nearly square, made smaller to fit small screens
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Size = new Size(Math.Min(1400, (int)(work.Width * 0.95)), Math.Min(870, (int)(work.Height * 0.95)));
         StartPosition = FormStartPosition.CenterScreen;
         AllowDrop = true;
         KeyPreview = true;
@@ -127,9 +129,8 @@ public partial class MainForm : Form
         // The file column takes whatever width is left, so there's no sideways scrolling
         list.Resize += (_, _) => FitColumns();
 
-        // ---- menu bar
-        var menu = new MenuStrip();
-        var help = new ToolStripMenuItem("Help") { Alignment = ToolStripItemAlignment.Right };
+        // ---- Help: bottom right of the status bar (no menu bar, which saves a row of space)
+        var help = new ToolStripDropDownButton("Help") { Alignment = ToolStripItemAlignment.Right, ShowDropDownArrow = true };
         help.DropDownItems.Add("Keyboard shortcuts", null, (_, _) => ShowShortcuts());
         help.DropDownItems.Add("Check for updates now", null, async (_, _) => await CheckForUpdates(manual: true));
         help.DropDownItems.Add(autoCheckItem);
@@ -137,8 +138,6 @@ public partial class MainForm : Form
         help.DropDownItems.Add("Copy diagnostics", null, (_, _) => CopyDiagnostics());
         help.DropDownItems.Add(new ToolStripSeparator());
         help.DropDownItems.Add("Releases page", null, (_, _) => OpenUrl(UpdateService.ReleasesPage));
-        menu.Items.Add(help);
-        MainMenuStrip = menu;
 
         // ---- toolbar: things done to the whole stick
         ToolStripButton Tool(string text, string glyph, string tip, Action click)
@@ -165,7 +164,7 @@ public partial class MainForm : Form
         tbCli = Tool("Command line", Icons.Command, "Opens a command prompt for the command-line version.", OpenCommandLine);
 
         // ---- layout
-        toolbar.Renderer = menu.Renderer = status.Renderer = new Theme.Renderer();
+        toolbar.Renderer = status.Renderer = new Theme.Renderer();
         root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12, 6, 12, 6), ColumnCount = 1 };
         void Row(Control c, SizeType t = SizeType.AutoSize, float h = 0)
         {
@@ -259,13 +258,12 @@ public partial class MainForm : Form
         Row(logBox, SizeType.Absolute, 0);
         logBox.Visible = false;
 
-        status.Items.AddRange(new ToolStripItem[] { versionLabel, updateLabel });
+        status.Items.AddRange(new ToolStripItem[] { versionLabel, updateLabel, new ToolStripStatusLabel { Spring = true }, help });
         versionLabel.Text = $"Version {UpdateService.CurrentVersion}";
 
         Controls.Add(root);
         Controls.Add(toolbar);
         Controls.Add(status);
-        Controls.Add(menu);
 
         Theme.SetKind(applyButton, "accent");
         ApplyTheme();

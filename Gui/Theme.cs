@@ -390,6 +390,11 @@ public static class Theme
             if (e.Item.Enabled && (e.Item.Selected || e.Item.Pressed)) Highlight(e.Graphics, new Rectangle(Point.Empty, e.Item.Size), e.Item.Pressed);
         }
 
+        protected override void OnRenderDropDownButtonBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (e.Item.Enabled && (e.Item.Selected || e.Item.Pressed)) Highlight(e.Graphics, new Rectangle(Point.Empty, e.Item.Size), e.Item.Pressed);
+        }
+
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
             if (e.Item.Enabled && (e.Item.Selected || e.Item.Pressed)) Highlight(e.Graphics, new Rectangle(Point.Empty, e.Item.Size), false);
