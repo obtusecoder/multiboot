@@ -189,6 +189,100 @@ public class StickPlan
         Entries.Insert(j, e);
     }
 
+    /// <summary>Puts back an ISO that was removed in this plan, where it was on the stick.</summary>
+    public PlanEntry Restore(StickEntry removed)
+    {
+        Removed.Remove(removed);
+        bool hasPersist = removed.PersistPartitionGuid != null &&
+                          Opened?.Partitions.Any(p => p.Guid.Equals(removed.PersistPartitionGuid, StringComparison.OrdinalIgnoreCase)) == true;
+        var e = new PlanEntry { Id = removed.Id, MenuName = removed.MenuName, Folder = removed.Folder ?? "", Existing = removed,
+                                PersistBytes = hasPersist ? removed.PersistBytes : 0 };
+        int was = Opened?.Manifest.Entries.FindIndex(x => x.Id == removed.Id) ?? -1;
+        Entries.Insert(Math.Clamp(was < 0 ? Entries.Count : was, 0, Entries.Count), e);
+        return e;
+    }
+
+    /// <summary>One pending change, in words, with a way to undo just that change.</summary>
+    public record Change(string Text, Action Undo, bool Erases = false);
+
+    /// <summary>
+    /// Everything applying would change, one line each, so it can be listed (and undone one at a
+    /// time) before anything is written. A new stick starts with "erase the drive".
+    /// </summary>
+    public List<Change> Changes()
+    {
+        var list = new List<Change>();
+        string N(string s) => GrubConfig.CleanName(s);
+        if (Fresh)
+        {
+            if (Entries.Count > 0 || ToolsBytes > 0)
+                list.Add(new Change($"Erase everything on {Disk.Name} and build a new stick", () => { }, Erases: true));
+            foreach (var e in Entries.ToList())
+                list.Add(new Change($"Add {N(e.MenuName)}" + (e.PersistBytes > 0 ? $", keeping files ({Format.Size(Layout.RoundUp(e.PersistBytes))})" : ""),
+                                    () => Remove(e)));
+            if (ToolsBytes > 0) list.Add(new Change($"Tools partition, {Format.Size(Layout.RoundUp(ToolsBytes))}", () => ToolsBytes = 0));
+            return list;
+        }
+
+        var m = Opened!.Manifest;
+        foreach (var r in Removed.ToList())
+            list.Add(new Change($"Remove {N(r.MenuName)}" + (r.PersistPartitionGuid != null ? " and its saved files" : ""), () => Restore(r), Erases: true));
+        foreach (var e in Entries.ToList())
+        {
+            if (e.IsNew) list.Add(new Change($"Add {N(e.MenuName)}", () => Remove(e)));
+            else if (e.IsReplace) list.Add(new Change($"Replace {N(e.Existing!.MenuName)} with {e.NewIso!.FileName}", () => CancelReplace(e)));
+            if (e.Existing == null) continue;
+            if (e.MenuName != e.Existing.MenuName && !(e.IsReplace && e.MenuName == e.NewIso!.DefaultMenuName))
+                list.Add(new Change($"Rename {N(e.Existing.MenuName)} to {N(e.MenuName)}", () => e.MenuName = e.Existing.MenuName));
+            if (N(e.Folder) != N(e.Existing.Folder))
+                list.Add(new Change(N(e.Folder).Length > 0 ? $"Put {N(e.MenuName)} in folder {N(e.Folder)}" : $"Take {N(e.MenuName)} out of its folder",
+                                    () => e.Folder = e.Existing.Folder ?? ""));
+            if (e.PersistChanged && !e.NeedsWrite)
+            {
+                long was = e.ExistingPersistBytes;
+                list.Add(new Change(e.PersistBytes == 0 ? $"Turn off saved files for {N(e.MenuName)} (deletes them)"
+                                  : was > 0 ? $"New saved files for {N(e.MenuName)}, {Format.Size(Layout.RoundUp(e.PersistBytes))} (deletes the current ones)"
+                                  : $"Saved files for {N(e.MenuName)}, {Format.Size(Layout.RoundUp(e.PersistBytes))}",
+                                    () => e.PersistBytes = was, Erases: was > 0));
+            }
+            else if (e.PersistBytes > 0 && e.IsNew)
+                list.Add(new Change($"Saved files for {N(e.MenuName)}, {Format.Size(Layout.RoundUp(e.PersistBytes))}", () => e.PersistBytes = 0));
+        }
+        var stay = Entries.Where(e => e.Existing != null).Select(e => e.Id).ToList();
+        var was0 = m.Entries.Where(x => stay.Contains(x.Id)).Select(x => x.Id).ToList();
+        if (!stay.SequenceEqual(was0))
+            list.Add(new Change("New boot menu order", () =>
+            {
+                // Back to the stick's order; new ISOs keep their place after the one before them
+                var order = m.Entries.Select(x => x.Id).ToList();
+                var sorted = Entries.Where(e => e.Existing != null).OrderBy(e => order.IndexOf(e.Id)).ToList();
+                int k = 0;
+                for (int i = 0; i < Entries.Count; i++)
+                    if (Entries[i].Existing != null) Entries[i] = sorted[k++];
+            }));
+        string? oldDefault = m.DefaultEntryId ?? m.Entries.FirstOrDefault()?.Id;
+        if (EffectiveDefault != oldDefault && Entries.Any(e => e.Id == oldDefault))
+            list.Add(new Change($"Start {N(Entries.FirstOrDefault(e => e.Id == EffectiveDefault)?.MenuName ?? "")} by default", () => DefaultEntryId = oldDefault));
+        if (TimeoutSeconds != m.TimeoutSeconds)
+        {
+            int? old = m.TimeoutSeconds;
+            list.Add(new Change(TimeoutSeconds is int t ? $"Start the default after {t} seconds" : "Wait for a choice (no countdown)", () => TimeoutSeconds = old));
+        }
+        if (GrubConfig.CleanTitle(MenuTitle) != GrubConfig.CleanTitle(m.MenuTitle))
+            list.Add(new Change($"Menu title: {GrubConfig.CleanTitle(MenuTitle)}", () => MenuTitle = m.MenuTitle));
+        if (ToolsChanged)
+        {
+            long old = ExistingTools?.Size ?? 0;
+            list.Add(new Change(ToolsBytes == 0 ? $"Remove the tools partition and its files ({Format.Size(ToolsUsedBytes)})"
+                              : old > 0 ? $"Resize the tools partition to {Format.Size(Layout.RoundUp(ToolsBytes))} (files kept)"
+                              : $"Add a tools partition, {Format.Size(Layout.RoundUp(ToolsBytes))}",
+                                () => ToolsBytes = old, Erases: ToolsBytes == 0 && old > 0));
+        }
+        if (RemoveForeign && ForeignPartitions.Count > 0)
+            list.Add(new Change($"Remove the partition Ubuntu made by itself ({Format.Size(ForeignPartitions.Sum(f => f.Size))})", () => RemoveForeign = false));
+        return list;
+    }
+
     /// <summary>True when applying would change something on an existing stick.</summary>
     public bool HasChanges
     {
@@ -329,40 +423,41 @@ public class StickPlan
     }
 
     /// <summary>One coloured block of the partition map: the stick as it will be after the changes.</summary>
-    public record MapBlock(long Offset, long Size, string Name, string Kind);   // Kind: boot, iso, new, tools, free, other
+    /// <summary>One block of the partition map. Kind: boot, iso, new, persist, tools, free, other. EntryId: the ISO it belongs to.</summary>
+    public record MapBlock(long Offset, long Size, string Name, string Kind, string? EntryId = null);
 
     public List<MapBlock> Preview()
     {
         var sp = PlanSpace();
         var blocks = new List<MapBlock>();
         var parts = Fresh ? new List<PartInfo>() : Opened!.Partitions;
-        var names = new Dictionary<string, (string Name, string Kind)>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, (string Name, string Kind, string? Id)>(StringComparer.OrdinalIgnoreCase);
         if (!Fresh)
         {
-            names[Opened!.BootPartition.Guid] = ("Boot menu", "boot");
-            if (ExistingTools != null) names[ExistingTools.Guid] = ("Tools", "tools");
+            names[Opened!.BootPartition.Guid] = ("Boot menu", "boot", null);
+            if (ExistingTools != null) names[ExistingTools.Guid] = ("Tools", "tools", null);
             foreach (var e in Entries.Where(e => e.Existing != null))
             {
-                names[e.Existing!.PartitionGuid] = (GrubConfig.CleanName(e.MenuName), "iso");
+                names[e.Existing!.PartitionGuid] = (GrubConfig.CleanName(e.MenuName), "iso", e.Id);
                 if (e.Existing.PersistPartitionGuid != null)
-                    names[e.Existing.PersistPartitionGuid] = ($"{GrubConfig.CleanName(e.MenuName)}: saved files", "persist");
+                    names[e.Existing.PersistPartitionGuid] = ($"{GrubConfig.CleanName(e.MenuName)}: saved files", "persist", e.Id);
             }
-            foreach (var f in ForeignPartitions) names[f.Guid] = ("Made by Ubuntu", "other");
+            foreach (var f in ForeignPartitions) names[f.Guid] = ("Made by Ubuntu", "other", null);
         }
 
         foreach (var p in parts.Where(p => !sp.Dropping.Contains(p.Guid)))
         {
             var inPlace = Entries.FirstOrDefault(e => e.IsReplace && sp.InPlace.Contains(e.Id) && e.Existing!.PartitionGuid.Equals(p.Guid, StringComparison.OrdinalIgnoreCase));
-            var (name, kind) = inPlace != null ? (GrubConfig.CleanName(inPlace.MenuName), "new")
-                : names.TryGetValue(p.Guid, out var n) ? n : ("Windows partition", "other");
-            blocks.Add(new MapBlock(p.Offset, p.Size, name, kind));
+            var (name, kind, id) = inPlace != null ? (GrubConfig.CleanName(inPlace.MenuName), "new", inPlace.Id)
+                : names.TryGetValue(p.Guid, out var n) ? n : ("Windows partition", "other", (string?)null);
+            blocks.Add(new MapBlock(p.Offset, p.Size, name, kind, id));
         }
         if (sp.BootOffset is long b) blocks.Add(new MapBlock(b, BootPartitionMiB * Format.MiB, "Boot menu", "boot"));
         foreach (var e in Entries)
         {
-            if (sp.NewOffsets.TryGetValue(e.Id, out long o)) blocks.Add(new MapBlock(o, e.NeededBytes, GrubConfig.CleanName(e.MenuName), "new"));
+            if (sp.NewOffsets.TryGetValue(e.Id, out long o)) blocks.Add(new MapBlock(o, e.NeededBytes, GrubConfig.CleanName(e.MenuName), "new", e.Id));
             if (sp.PersistOffsets.TryGetValue(e.Id, out long po))
-                blocks.Add(new MapBlock(po, Layout.RoundUp(e.PersistBytes), $"{GrubConfig.CleanName(e.MenuName)}: saved files", "persist"));
+                blocks.Add(new MapBlock(po, Layout.RoundUp(e.PersistBytes), $"{GrubConfig.CleanName(e.MenuName)}: saved files", "persist", e.Id));
         }
         if (sp.ToolsOffset is long t) blocks.Add(new MapBlock(t, Layout.RoundUp(ToolsBytes), "Tools", "tools"));
         foreach (var f in sp.FreeAfter) blocks.Add(new MapBlock(f.Start, f.Length, "Free", "free"));

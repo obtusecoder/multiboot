@@ -52,6 +52,20 @@ jobs:
       - name: Build single-file exe
         run: dotnet publish MultiBootUSB.csproj -c Release -o out
 
+      - name: Screenshots of the window (sample data; checks the layout)
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath out\MultiBootUSB.exe -ArgumentList '--ui-screenshot','shots' -Wait -PassThru
+          Write-Output "exit $($p.ExitCode)"
+          Get-ChildItem shots\*.png | ForEach-Object {
+            Write-Output "SHOT $($_.Name)"
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            for ($i = 0; $i -lt $b.Length; $i += 8000) { Write-Output ("B64 " + $b.Substring($i, [Math]::Min(8000, $b.Length - $i))) }
+            Write-Output "ENDSHOT"
+          }
+
       - name: Release notes and update.json
         if: steps.v.outputs.release == 'true'
         env:

@@ -14,6 +14,19 @@ public class PartitionMap : Control
     readonly ToolTip tip = new();
     int hover = -1;
 
+    /// <summary>A block was clicked (an ISO, its saved files, the tools partition or free space).</summary>
+    public event Action<StickPlan.MapBlock>? BlockClicked;
+
+    static bool Clickable(StickPlan.MapBlock b) => b.Kind is "iso" or "new" or "persist" or "tools" or "free";
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        var laid = Arrange();
+        int i = laid.FindIndex(l => l.Rect.Contains(e.Location));
+        if (i >= 0 && Clickable(laid[i].Block)) BlockClicked?.Invoke(laid[i].Block);
+    }
+
     static readonly Dictionary<string, Color> Colors = new()
     {
         ["boot"] = Color.FromArgb(96, 104, 120),
@@ -109,8 +122,9 @@ public class PartitionMap : Control
         if (i == hover) return;
         hover = i;
         Invalidate();
-        if (i < 0) { tip.Hide(this); return; }
+        if (i < 0) { tip.Hide(this); Cursor = Cursors.Default; return; }
         var b = laid[i].Block;
+        Cursor = Clickable(b) && BlockClicked != null ? Cursors.Hand : Cursors.Default;
         string what = b.Kind switch
         {
             "boot" => "Boot menu partition",
@@ -121,7 +135,15 @@ public class PartitionMap : Control
             "other" => "Partition made by Windows",
             _ => b.Name,
         };
-        tip.Show($"{what}\n{Format.Size(b.Size)}", this, e.X + 12, e.Y + 18);
+        string action = BlockClicked == null ? "" : b.Kind switch
+        {
+            "iso" or "new" => "\nClick to select it",
+            "persist" => "\nClick to change its size",
+            "tools" => "\nClick to change its size",
+            "free" => "\nClick to add an ISO",
+            _ => "",
+        };
+        tip.Show($"{what}\n{Format.Size(b.Size)}{action}", this, e.X + 12, e.Y + 18);
     }
 
     protected override void OnMouseLeave(EventArgs e)

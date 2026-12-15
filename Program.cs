@@ -12,6 +12,10 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // Pictures of the window with sample data (used by the build to check the layout)
+        if (args.Length == 2 && args[0] == "--ui-screenshot")
+            return MainForm.Screenshots(args[1]);
+
         // Any arguments = command-line mode (run from a command prompt or the GUI's button)
         if (args.Length > 0)
             return CliApp.Run(args);
