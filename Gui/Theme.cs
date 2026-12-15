@@ -45,6 +45,7 @@ public static class Theme
                           HasFont("Segoe UI Variable Text Semibold") ? FontStyle.Regular : FontStyle.Bold);
         Title = new Font(display, 11.5f, FontStyle.Bold);
         Load();
+        try { Application.AddMessageFilter(new KeyboardInput()); } catch { }
         try
         {
             SystemEvents.UserPreferenceChanged += (_, e) =>
@@ -273,7 +274,7 @@ public static class Theme
         g.Clear(b.Parent?.BackColor ?? Bg);
         string kind = Kinds.TryGetValue(b, out var k) ? k : "normal";
         bool hover = b.Enabled && b.ClientRectangle.Contains(b.PointToClient(Cursor.Position));
-        bool down = hover && (Control.MouseButtons & MouseButtons.Left) != 0;
+        bool down = hover && (System.Windows.Forms.Control.MouseButtons & MouseButtons.Left) != 0;
         Color fill, text, border;
         if (kind is "accent" or "danger" && b.Enabled)
         {
@@ -297,7 +298,7 @@ public static class Theme
             g.DrawPath(pen, path);
         }
         TextRenderer.DrawText(g, b.Text, b.Font, r, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-        if (b.Focused && b.ShowFocusCues)
+        if (b.Focused && KeyboardInput.Last)
         {
             using var fp = new Pen(Accent, 1.5f);
             using var fpath = Round(new Rectangle(1, 1, b.Width - 3, b.Height - 3), 4);
@@ -319,6 +320,18 @@ public static class Theme
         p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
         p.CloseFigure();
         return p;
+    }
+
+    /// <summary>Remembers whether the keyboard or the mouse was used last, so focus rings only show for keyboard users.</summary>
+    sealed class KeyboardInput : IMessageFilter
+    {
+        public static bool Last;
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg == 0x100 && (Keys)(int)m.WParam == Keys.Tab) Last = true;           // WM_KEYDOWN Tab
+            else if (m.Msg is 0x201 or 0x204) Last = false;                                 // mouse button down
+            return false;
+        }
     }
 
     /// <summary>Toolbar, menu and status bar drawn flat, with rounded highlights.</summary>
