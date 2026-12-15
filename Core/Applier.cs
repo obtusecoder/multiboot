@@ -76,24 +76,40 @@ public partial class Applier
         ToolTrace.Line = line => { lock (logText) logText.Append(line + "\r\n"); };
         try
         {
+            // Steps, for the progress bar: check, open, boot files, each ISO from an older version, menu, tidy up
+            var plan = StickPlan.FromStick(disk, stick);
+            var done = plan.Entries.ToDictionary(e => e.Id, e => e.Existing!);
+            int isoSteps = NeedUpgrade(done.Values).Count, total = 5 + isoSteps, at = 0;
+            void Next(string what, string detail)
+            {
+                Progress?.Invoke(100 * at++ / total);
+                SetActivity(what, false, $"Step {at} of {total}: {detail}");
+            }
+
+            Next("Updating the boot menu", "checking the USB drive is still the one chosen");
             Step("Checking the USB drive is still the one chosen", show: false);
             CheckSameDisk(disk);
             // Partitions get a drive letter for a moment below; no AutoPlay windows for them
             autoPlayPaused = DiskService.PauseAutoPlay();
+            Next("Updating the boot menu", "opening the stick's boot partition");
             Step("Opening the stick's boot partition", show: false);
-            SetActivity("Updating the boot menu", false);
             bootRoot = DiskService.EnsureLetter(disk.Number, stick.BootPartition.Guid).Letter + @":\";
 
+            Next("Updating the boot menu", "writing the boot files (shim, GRUB) and the menu's look");
             Step("Writing the boot files (shim, GRUB) and the menu's look");
             WriteBootFiles(bootRoot);
 
+            if (isoSteps > 0) Say($"Updating {isoSteps} ISO(s) written by an older version (a few seconds each, this time only)");
+            UpgradeUbuntuEntries(disk.Number, bootRoot, done.Values,
+                (n, count, e) => Next("Updating ISOs written by an older version", $"{GrubConfig.CleanName(e.MenuName)} ({n + 1} of {count})"));
+
+            Next("Updating the boot menu", "writing the menu");
             Step("Writing the boot menu");
             var manifest = Clone(stick.Manifest);
-            var plan = StickPlan.FromStick(disk, stick);
-            var done = plan.Entries.ToDictionary(e => e.Id, e => e.Existing!);
-            UpgradeUbuntuEntries(disk.Number, bootRoot, done.Values);
             SaveMenu(bootRoot, manifest, plan, done);
 
+            Next("Updating the boot menu", "hiding the stick's partitions from Explorer again");
+            HideFromExplorer(disk.Number);
             Progress?.Invoke(100);
             SetActivity("Done", false);
             Say("Done. The boot menu is up to date.");
@@ -110,7 +126,7 @@ public partial class Applier
         {
             ToolTrace.Line = null;
             SaveLog(bootRoot, ok, false);
-            HideFromExplorer(disk.Number);
+            if (!ok) HideFromExplorer(disk.Number);   // done as the last step when it worked
             if (autoPlayPaused) DiskService.ResumeAutoPlay();
         }
     }
@@ -868,10 +884,17 @@ public partial class Applier
     /// files), and adds "nopersistent" to its own menu so it never makes a partition on the stick by
     /// itself. Check stick's record of the changed files is updated to match.
     /// </summary>
-    void UpgradeUbuntuEntries(int disk, string bootRoot, IEnumerable<StickEntry> entries)
+    /// <summary>Entries written by older versions that still need updating (see UpgradeUbuntuEntries).</summary>
+    static List<StickEntry> NeedUpgrade(IEnumerable<StickEntry> entries) =>
+        entries.Where(x => x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows || !x.LoaderHidden).ToList();
+
+    void UpgradeUbuntuEntries(int disk, string bootRoot, IEnumerable<StickEntry> entries, Action<int, int, StickEntry>? onEntry = null)
     {
-        foreach (var e in entries.Where(x => x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows || !x.LoaderHidden).ToList())
+        var todo = NeedUpgrade(entries);
+        for (int n = 0; n < todo.Count; n++)
         {
+            var e = todo[n];
+            onEntry?.Invoke(n, todo.Count, e);
             Step($"Updating \"{e.MenuName}\" for this version", show: false);
             try
             {

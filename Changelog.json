@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.6.2",
+    "date": "2026-12-15",
+    "changes": [
+      "Update boot menu now shows a progress bar and what it's doing (\"Step 4 of 12: updating Windows 11 (2 of 8)\"), instead of the window just waiting. The first update of a stick from an older version updates each ISO once, which takes a few seconds each.",
+      "Reading a stick and checking an ISO you add also show that something's happening (and what), instead of a silent pause.",
+      "If an ISO can't be used, you're told in a message, not only in the hidden log."
+    ]
+  },
+  {
     "version": "0.6.1",
     "date": "2026-12-15",
     "changes": [

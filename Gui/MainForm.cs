@@ -351,6 +351,24 @@ public partial class MainForm : Form
         RefreshAll();
     }
 
+    /// <summary>Shows that something is happening when there's no amount to measure (reading a drive, checking an ISO).</summary>
+    void ShowWorking(string what, string detail = "")
+    {
+        if (cancelSource != null) return;   // a job is showing its own progress
+        progress.Style = ProgressBarStyle.Marquee;
+        progress.MarqueeAnimationSpeed = 30;
+        activityLabel.Text = what;
+        statsLabel.Text = detail;
+        progressCard.Visible = true;
+    }
+
+    void HideWorking()
+    {
+        if (cancelSource != null) return;
+        progress.Style = ProgressBarStyle.Blocks;
+        progressCard.Visible = false;
+    }
+
     void FitColumns()
     {
         if (list.Columns.Count < 4 || list.ClientSize.Width <= 0) return;
@@ -732,10 +750,12 @@ public partial class MainForm : Form
         SetBusy(true);
         try
         {
+            ShowWorking($"Reading {disk}...", "Looking at its partitions and boot menu");
             var stick = await Task.Run(() => StickStore.TryOpen(disk.Number));
             for (int attempt = 1; stick == null && expectStick && attempt <= 6; attempt++)
             {
                 Log("    Waiting for Windows to show the stick's partitions...");
+                ShowWorking($"Reading {disk}...", $"Waiting for Windows to show the stick's partitions (try {attempt} of 6)");
                 await Task.Delay(2000);
                 stick = await Task.Run(() => StickStore.TryOpen(disk.Number));
             }
@@ -751,6 +771,7 @@ public partial class MainForm : Form
                 if (RegistryStore.LoadResume(stick.Manifest.StickId) is { Count: > 0 } resume)
                     resumeOffer = resume;
             }
+            HideWorking();
             var foreign = plan.ForeignPartitions;
             if (foreign.Count > 0)
             {
@@ -767,6 +788,7 @@ public partial class MainForm : Form
         }
         catch (Exception ex)
         {
+            HideWorking();
             // Never fall back to "new stick" here: that would offer to erase a stick that's only unreadable for a moment
             Log($"Could not read {disk}: {ex.Message}");
             plan = null;
@@ -1028,6 +1050,7 @@ public partial class MainForm : Form
             return null;
         }
         Log($"Checking {Path.GetFileName(path)}...");
+        ShowWorking($"Checking {Path.GetFileName(path)}...", "Reading the whole ISO to work out its SHA-256 and looking inside it (large ISOs take a minute)");
         try
         {
             int disk = plan.Disk.Number;
@@ -1069,8 +1092,10 @@ public partial class MainForm : Form
         catch (Exception ex)
         {
             Log("    Can't use this ISO: " + ex.Message);
+            MessageBox.Show(this, $"Can't use {Path.GetFileName(path)}:\n\n{ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return null;
         }
+        finally { HideWorking(); }
     }
 
     // ================================================================= menu options
@@ -1345,14 +1370,19 @@ public partial class MainForm : Form
     // ================================================================= other jobs
 
     /// <summary>Runs a long job with the progress bar, status lines and a Stop button (no confirmation needed to stop).</summary>
-    async Task<bool> RunJob(string stopText, Func<CancellationToken, Task> job)
+    async Task<bool> RunJob(string stopText, Func<CancellationToken, Task> job, bool canStop = true)
     {
         cancelSource = new CancellationTokenSource();
         var token = cancelSource.Token;
         checkingStick = true;
         cancelButton.Text = stopText;
         cancelButton.Enabled = true;
-        cancelButton.Visible = true;
+        cancelButton.Visible = canStop;
+        progress.Style = ProgressBarStyle.Blocks;
+        progress.Value = 0;
+        activityLabel.Text = "Starting...";
+        statsLabel.Text = "";
+        progressCard.Visible = true;
         applyButton.Visible = false;
         lastStatus = null;
         speed.Reset();
@@ -1580,7 +1610,7 @@ public partial class MainForm : Form
 
     async void UpdateBootMenu()
     {
-        if (plan is not { Fresh: false, Opened: not null } p) return;
+        if (plan is not { Fresh: false, Opened: not null } p || busy) return;
         string written = string.IsNullOrEmpty(p.Opened.Manifest.ToolVersion) ? "an earlier version" : "version " + p.Opened.Manifest.ToolVersion;
         if (MessageBox.Show(this,
                 $"Update the boot menu on this stick?\n\n  {p.Disk}\n\nIts boot menu and boot files were written by {written}; " +
@@ -1591,22 +1621,25 @@ public partial class MainForm : Form
 
         var applier = new Applier();
         applier.Log += Log;
-        SetBusy(true);
+        applier.Progress += pct => Ui(() => progress.Value = Math.Clamp(pct, 0, 100));
+        applier.Status += info => Ui(() => ShowStatus(info));
         try
         {
-            await Task.Run(() => applier.UpdateBootMenu(p.Disk, p.Opened));
+            await RunJob("", _ => Task.Run(() => applier.UpdateBootMenu(p.Disk, p.Opened)), canStop: false);
+            activityLabel.Text = "Boot menu updated";
             MessageBox.Show(this, "The boot menu is up to date.\n\nEject the USB drive safely before removing it.", Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
+            activityLabel.Text = "Boot menu update failed";
+            ShowLog(true);
             string where = applier.LogFilePath != null ? $"\n\nThe log is saved here:\n{applier.LogFilePath}" : "";
             MessageBox.Show(this, "The boot menu couldn't be updated:\n\n" + ex.Message + where, Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
-            SetBusy(false);
             OpenSelectedDisk(expectStick: true);
         }
     }
