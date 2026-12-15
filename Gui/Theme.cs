@@ -229,7 +229,26 @@ public static class Theme
         lv.BorderStyle = InsideCard(lv) ? BorderStyle.None : BorderStyle.FixedSingle;
         lv.GridLines = false;
         // Taller rows, like Windows 11 lists
-        if (lv.SmallImageList == null) lv.SmallImageList = new ImageList { ImageSize = new Size(1, 30) };
+        if (lv.SmallImageList == null) lv.SmallImageList = new ImageList { ImageSize = new Size(1, 28) };
+        if (lv.View == View.Details && Styled.TryGetValue(lv, out _) == false)
+        {
+            Styled.Add(lv, true);
+            lv.OwnerDraw = true;
+            lv.DrawItem += (_, e) => e.DrawDefault = true;
+            lv.DrawSubItem += (_, e) => e.DrawDefault = true;
+            lv.DrawColumnHeader += (_, e) =>
+            {
+                var bg = lv.BackColor;
+                using (var b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, e.Bounds);
+                using (var p = new Pen(Border))
+                {
+                    e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                    if (e.ColumnIndex > 0) e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Top + 6, e.Bounds.Left, e.Bounds.Bottom - 7);
+                }
+                var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
+                TextRenderer.DrawText(e.Graphics, e.Header?.Text, lv.Font, r, TextDim, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            };
+        }
         void Set()
         {
             try
@@ -278,9 +297,10 @@ public static class Theme
         Color fill, text, border;
         if (kind is "accent" or "danger" && b.Enabled)
         {
-            var baseC = kind == "accent" ? Accent : Danger;
+            // Erasing buttons are a solid red in both modes (the pale red used for text is too faint as a fill)
+            var baseC = kind == "accent" ? Accent : C(0xC42B1C);
             fill = down ? Blend(baseC, Bg, 0.25f) : hover ? Blend(baseC, Bg, 0.12f) : baseC;
-            text = kind == "accent" ? OnAccent : OnDanger;
+            text = kind == "accent" ? OnAccent : Color.White;
             border = fill;
         }
         else

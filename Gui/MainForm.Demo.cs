@@ -113,6 +113,18 @@ public partial class MainForm
         f.plan = DemoStick(disk);
         f.RefreshAll(f.plan.Entries.First(e => e.Id == "u"));
         Shot("6-dark-existing-stick");
+
+        // 7. A dialog in dark mode
+        using (var d = new SetupDialog("Win11_26H2_EnglishInternational_x64.iso", new WindowsSetupOptions { Enabled = true, SkipHardwareChecks = true, UkRegion = true })
+               { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0) })
+        {
+            d.Show(f);
+            for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(50); }
+            using var bmp = new Bitmap(d.Width, d.Height);
+            d.DrawToBitmap(bmp, new Rectangle(0, 0, d.Width, d.Height));
+            bmp.Save(Path.Combine(folder, "7-dark-setup-dialog.png"), System.Drawing.Imaging.ImageFormat.Png);
+            d.Close();
+        }
         f.Close();
         return 0;
     }

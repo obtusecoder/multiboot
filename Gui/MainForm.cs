@@ -234,7 +234,7 @@ public partial class MainForm : Form
         changesBox.Controls.Add(changesPanel);
         middle.Controls.Add(menuBox, 0, 0);
         middle.Controls.Add(changesBox, 1, 0);
-        Row(middle, SizeType.Absolute, 205);
+        Row(middle, SizeType.Absolute, 190);
 
         Row(new Label { Text = "Stick layout after this (click a block):", AutoSize = true, Margin = new Padding(4, 8, 3, 2), ForeColor = Theme.TextDim });
         Row(map);
@@ -379,8 +379,13 @@ public partial class MainForm : Form
     {
         if (list.Columns.Count < 4 || list.ClientSize.Width <= 0) return;
         // Leave room for the up/down scrollbar whether or not it's showing, so a sideways one never appears
-        int rest = list.Width - SystemInformation.VerticalScrollBarWidth - 6 - list.Columns[0].Width - list.Columns[1].Width - list.Columns[2].Width;
-        list.Columns[3].Width = Math.Max(120, rest);
+        // and share the width out so all four columns fit
+        int avail = list.Width - SystemInformation.VerticalScrollBarWidth - 6;
+        int size = 66;
+        list.Columns[0].Width = (int)(avail * 0.32);
+        list.Columns[1].Width = (int)(avail * 0.36);
+        list.Columns[2].Width = size;
+        list.Columns[3].Width = Math.Max(60, avail - list.Columns[0].Width - list.Columns[1].Width - size);
     }
 
     // ================================================================= keyboard, drag and drop, plugging in
@@ -550,7 +555,7 @@ public partial class MainForm : Form
         }
     }
 
-    int DetailsWidth => Math.Max(180, details.ClientSize.Width - 24);
+    int DetailsWidth => Math.Max(180, details.Width - SystemInformation.VerticalScrollBarWidth - 16);
 
     Label Heading(string text) => new() { Text = text, AutoSize = true, MaximumSize = new Size(DetailsWidth, 0), Font = Theme.Title, Margin = new Padding(3, 2, 3, 4) };
     Label Small(string text, Color? color = null) => new() { Text = text, AutoSize = true, MaximumSize = new Size(DetailsWidth, 0), ForeColor = color ?? Theme.TextDim, Margin = new Padding(3, 0, 3, 2) };
