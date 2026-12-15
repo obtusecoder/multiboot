@@ -152,6 +152,9 @@ public class IsoImage
     /// <summary>The ISO's "safe graphics" start-up (nomodeset), if it has one.</summary>
     public CasperBoot? CasperSafe { get; set; }
 
+    /// <summary>Whether it can start with Secure Boot on (from who signed its boot file or kernel).</summary>
+    public SecureBootStatus SecureBoot { get; set; }
+
     public string TypeText => IsWindows ? "Windows" : WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
 }
 
@@ -237,6 +240,9 @@ public class StickEntry
     /// <summary>Last Check stick of this entry: when, and whether everything matched (null = never checked).</summary>
     public DateTime? LastCheckUtc { get; set; }
     public bool? LastCheckOk { get; set; }
+
+    /// <summary>Whether it can start with Secure Boot on (Unknown on entries written before 0.7.4).</summary>
+    public SecureBootStatus SecureBoot { get; set; }
 
     /// <summary>Written as the whole ISO image (see IsoImage.WholeImage): no files, no FAT32.</summary>
     public bool WholeImage { get; set; }

@@ -623,6 +623,7 @@ public partial class Applier
                 CasperLevel = StickEntry.CurrentCasperLevel,
                 LoaderHidden = true,
                 LoaderLevel = StickEntry.CurrentLoaderLevel,
+                SecureBoot = iso.SecureBoot,
                 Folder = GrubConfig.CleanName(e.Folder),
             };
         }
@@ -869,6 +870,7 @@ public partial class Applier
                 CasperLevel = StickEntry.CurrentCasperLevel,
                 LoaderHidden = true,
                 LoaderLevel = StickEntry.CurrentLoaderLevel,
+                SecureBoot = iso.SecureBoot,
                 Folder = GrubConfig.CleanName(e.Folder),
             };
         }

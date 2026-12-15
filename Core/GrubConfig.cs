@@ -24,7 +24,6 @@ public static class GrubConfig
     /// </summary>
     public const string HiddenLoader = "EFI/BOOT/MBUSBX64.EFI", StandardLoader = "EFI/BOOT/BOOTX64.EFI";
 
-    const string Chain = "if [ -f /" + HiddenLoader + " ]; then chainloader /" + HiddenLoader + "; else chainloader /" + StandardLoader + "; fi";
     public const string CheckId = "mb-checkpc";
 
     /// <summary>True when an entry gets a second "keeps your files" line in the menu.</summary>
@@ -207,6 +206,24 @@ terminal-border: ""0""
         sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then background_color black; fi\n");
         sb.Append("    clear\n");
         sb.Append("}\n\n");
+        // An ISO's boot file or kernel was refused: say why in plain words (GRUB's own error stays above),
+        // then restart, as GRUB can't load anything else reliably after a refusal
+        sb.Append("function mb_refused {\n");
+        sb.Append("    set color_normal=white/black\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    if [ \"$shim_lock\" = \"y\" ]; then\n");
+        sb.Append("        echo \"This ISO can't start with Secure Boot on: its boot file isn't signed with a key this PC trusts.\"\n");
+        sb.Append("        echo \"\"\n");
+        sb.Append("        echo \"To start it: restart, press F12 in the stick's menu (UEFI firmware settings),\"\n");
+        sb.Append("        echo \"turn Secure Boot off, save and restart. Turn it back on afterwards if you need it.\"\n");
+        sb.Append("    else\n");
+        sb.Append("        echo \"This ISO couldn't be started (the error above says why).\"\n");
+        sb.Append("    fi\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Press Esc to restart the PC.\"\n");
+        sb.Append("    sleep --interruptible 3600\n");
+        sb.Append("    reboot\n");
+        sb.Append("}\n\n");
 
         var def = m.Entries.FirstOrDefault(e => e.Id == m.DefaultEntryId) ?? m.Entries.FirstOrDefault();
         if (def != null) sb.Append($"set default=\"{DefaultPath(m, def)}\"\n");
@@ -258,6 +275,10 @@ terminal-border: ""0""
         {
             // The whole ISO is on its own partition, unchanged: open its own menu from there (Esc comes back here)
             sb.Append($"{ind}    search --no-floppy --fs-uuid --set=root {line.Entry.FsUuid}\n");
+            // With Secure Boot on, its kernel is tried first, so a refusal gets the plain message
+            // instead of the ISO's menu failing with GRUB's error
+            if (SafeArg(line.Entry.MenuKernel) is string kern && kern != "-")
+                sb.Append($"{ind}    if [ \"$shim_lock\" = \"y\" ]; then if linux {kern}; then true; else mb_refused; fi; fi\n");
             sb.Append($"{ind}    configfile {MenuPath(line.Entry)}\n");
             sb.Append($"{ind}}}\n");
             return;
@@ -267,10 +288,14 @@ terminal-border: ""0""
         {
             // Ubuntu's own signed kernel, started straight from here (Secure Boot checks it via shim)
             sb.Append($"{ind}    set gfxpayload=keep\n");
-            sb.Append($"{ind}    linux {k.Kernel} {line.Args}\n");
-            sb.Append($"{ind}    initrd {k.Initrd}\n");
+            sb.Append($"{ind}    if linux {k.Kernel} {line.Args}; then initrd {k.Initrd}; else mb_refused; fi\n");
         }
-        else sb.Append($"{ind}    {Chain}\n");
+        else
+        {
+            sb.Append($"{ind}    set mb_loader=/{StandardLoader}\n");
+            sb.Append($"{ind}    if [ -f /{HiddenLoader} ]; then set mb_loader=/{HiddenLoader}; fi\n");
+            sb.Append($"{ind}    if chainloader $mb_loader; then true; else mb_refused; fi\n");
+        }
         sb.Append($"{ind}}}\n");
     }
 

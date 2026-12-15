@@ -171,6 +171,16 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
                 iso.CasperSafe = Casper.ParseSafe(text);
             }
 
+            // Secure Boot: the stick's menu starts Ubuntu-type and whole-ISO kernels itself (checked by the
+            // stick's shim, Canonical's key); everything else starts its own boot file (Microsoft's signature)
+            string Rooted(string p) => Path.Combine(root, p.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+            iso.SecureBoot = iso.WholeImage
+                ? (iso.MenuKernel.Length > 0 ? SecureBootCheck.ForKernel(Rooted(iso.MenuKernel)) : SecureBootStatus.Unknown)
+                : iso.Casper != null ? SecureBootCheck.ForKernel(Rooted(iso.Casper.Kernel))
+                : SecureBootCheck.ForLoader(Path.Combine(root, @"EFI\BOOT\BOOTX64.EFI"));
+            if (iso.SecureBoot == SecureBootStatus.NeedsOff)
+                log?.Invoke($"    {iso.FileName}: not signed for Secure Boot, so Secure Boot has to be off on the PC to start it.");
+
             // An install.esd that has to be converted: list its editions so some can be left out
             if (iso.NeedsEsdConvert)
             {

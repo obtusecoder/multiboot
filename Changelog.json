@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.7.4",
+    "date": "2026-12-15",
+    "changes": [
+      "When the PC's Secure Boot refuses an ISO, the stick now says so in plain words (the ISO isn't signed for Secure Boot; turn it off with F12, UEFI firmware settings) instead of GRUB's \"bad shim lock signature\" error.",
+      "The app now checks each ISO when it's added and marks the ones that need Secure Boot off (e.g. Kali) in the list and in Selected ISO. It reads who signed the ISO's boot file or kernel; F9 in the stick's menu still checks a particular PC.",
+      "Adding several ISOs at once is faster: up to 3 are checked at the same time, and any that can't be used are listed together at the end instead of one message each."
+    ]
+  },
+  {
     "version": "0.7.3",
     "date": "2026-12-15",
     "changes": [

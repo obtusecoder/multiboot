@@ -22,6 +22,13 @@ public class PlanEntry
     public long NeededBytes => NewIso != null ? Layout.PartitionBytes(NewIso.OnStickBytes + NewIso.BlockSlackBytes) : Existing!.PartitionBytes;
 
     public string StatusText => IsNew ? "New" : IsReplace ? "Replace" : "On stick";
+    public SecureBootStatus SecureBoot => NewIso?.SecureBoot ?? Existing!.SecureBoot;
+    public string SecureBootText => SecureBoot switch
+    {
+        SecureBootStatus.NeedsOff => "needs Secure Boot off",
+        SecureBootStatus.Signed => "Secure Boot OK",
+        _ => "",
+    };
     public string HashText => Format.Hash(NewIso?.HashStatus ?? Existing!.HashStatus);
     public string SizeText => Format.Size(NewIso?.ContentBytes ?? Existing!.ContentBytes);
     public string FileText => NewIso?.Path ?? Existing!.IsoFileName;

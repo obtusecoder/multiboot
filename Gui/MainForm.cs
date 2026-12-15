@@ -591,6 +591,11 @@ public partial class MainForm : Form
         details.Controls.Add(Small($"{e.StatusText} · {type} · {e.SizeText}"));
         details.Controls.Add(Small(e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {Path.GetFileName(iso!.Path)}" : Path.GetFileName(e.FileText)));
         details.Controls.Add(Small("SHA-256: " + e.HashText, e.NeedsWrite && iso!.HashStatus == HashStatus.Mismatch ? Theme.Danger : null));
+        if (e.SecureBoot == SecureBootStatus.NeedsOff)
+            details.Controls.Add(Small("Secure Boot: not signed for it, so Secure Boot has to be off on the PC to start this ISO " +
+                                       "(the stick's menu says so if it's on).", Theme.Danger));
+        else if (e.SecureBoot == SecureBootStatus.Signed)
+            details.Controls.Add(Small("Secure Boot: signed, starts with it on (F9 in the stick's menu checks a particular PC)."));
         if (iso != null) details.Controls.Add(ButtonRow("Set SHA-256...", SetHash, "Paste the SHA-256 published for this ISO to check it."));
 
         details.Controls.Add(Caption("Name in the boot menu"));
@@ -922,16 +927,39 @@ public partial class MainForm : Form
     {
         if (plan == null) return;
         SetBusy(true);
+        var problems = new List<string>();
         try
         {
-            foreach (var path in picked)
+            var todo = new List<string>();
+            foreach (var path in picked.Distinct(StringComparer.OrdinalIgnoreCase))
+                if (plan.Entries.Any(e => e.NewIso?.Path.Equals(path, StringComparison.OrdinalIgnoreCase) == true))
+                    Log($"{Path.GetFileName(path)} is already in the list.");
+                else todo.Add(path);
+            if (todo.Count == 0) return;
+
+            // Several ISOs are checked at the same time (up to 3: reading the whole file for its SHA-256 is
+            // the slow part, and fast disks can read more than one at once); they're added in the order chosen
+            int finished = 0;
+            void Working() => ShowWorking(todo.Count == 1 ? $"Checking {Path.GetFileName(todo[0])}..." : $"Checking {todo.Count} ISOs ({finished} done)...",
+                "Reading each ISO to work out its SHA-256 and looking inside it (large ISOs take a minute)");
+            Working();
+            using var gate = new SemaphoreSlim(3);
+            var jobs = todo.Select(async path =>
             {
-                var iso = await LoadIso(path);
-                if (iso != null) plan.Add(iso);
-                RefreshAll();
+                await gate.WaitAsync();
+                try { return await LoadIso(path, todo.Count > 1 ? problems : null, showWorking: false); }
+                finally { gate.Release(); finished++; Working(); }
+            }).ToList();
+            foreach (var job in jobs)
+            {
+                var iso = await job;
+                if (iso != null) { plan.Add(iso); RefreshAll(); }
             }
         }
-        finally { SetBusy(false); RefreshAll(); }
+        finally { HideWorking(); SetBusy(false); RefreshAll(); }
+        if (problems.Count > 0)
+            MessageBox.Show(this, $"{problems.Count} of the ISOs can't be used:\n\n" + string.Join("\n\n", problems), Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
         OfferToolsShrink();
     }
 
@@ -1072,7 +1100,10 @@ public partial class MainForm : Form
         return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileNames : null;
     }
 
-    async Task<IsoImage?> LoadIso(string path)
+    /// <summary>
+    /// Checks one ISO. A problem is shown in a message, or added to `problems` when several are checked at once.
+    /// </summary>
+    async Task<IsoImage?> LoadIso(string path, List<string>? problems = null, bool showWorking = true)
     {
         if (plan == null) return null;
         if (plan.Entries.Any(e => e.NewIso?.Path.Equals(path, StringComparison.OrdinalIgnoreCase) == true))
@@ -1081,7 +1112,7 @@ public partial class MainForm : Form
             return null;
         }
         Log($"Checking {Path.GetFileName(path)}...");
-        ShowWorking($"Checking {Path.GetFileName(path)}...", "Reading the whole ISO to work out its SHA-256 and looking inside it (large ISOs take a minute)");
+        if (showWorking) ShowWorking($"Checking {Path.GetFileName(path)}...", "Reading the whole ISO to work out its SHA-256 and looking inside it (large ISOs take a minute)");
         try
         {
             int disk = plan.Disk.Number;
@@ -1122,11 +1153,12 @@ public partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            Log("    Can't use this ISO: " + ex.Message);
-            MessageBox.Show(this, $"Can't use {Path.GetFileName(path)}:\n\n{ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Log($"    Can't use {Path.GetFileName(path)}: " + ex.Message);
+            if (problems != null) problems.Add($"{Path.GetFileName(path)}: {ex.Message}");
+            else MessageBox.Show(this, $"Can't use {Path.GetFileName(path)}:\n\n{ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return null;
         }
-        finally { HideWorking(); }
+        finally { if (showWorking) HideWorking(); }
     }
 
     // ================================================================= menu options
@@ -1164,7 +1196,7 @@ public partial class MainForm : Form
                     var item = new ListViewItem(new[]
                     {
                         (folder.Length > 0 ? folder + " › " : "") + e.MenuName,
-                        string.Join(" · ", new[] { e.StatusText, e.NewIso?.EditionsText ?? "",
+                        string.Join(" · ", new[] { e.StatusText, e.SecureBoot == SecureBootStatus.NeedsOff ? "needs Secure Boot off" : "", e.NewIso?.EditionsText ?? "",
                             e.NewIso is { IsWindows: true } wi ? wi.Setup.Summary : e.Existing?.SetupSummary ?? "", e.PersistText,
                             e.NeedsWrite && e.NewIso!.HashStatus == HashStatus.Mismatch ? "SHA-256 DOES NOT MATCH" : "" }.Where(x => x.Length > 0)),
                         e.SizeText,
