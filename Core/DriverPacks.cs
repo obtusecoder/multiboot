@@ -114,7 +114,8 @@ public static class DriverPacks
     /// </summary>
     public static void Extract(string maker, string file, string dir, CancellationToken ct)
     {
-        Directory.CreateDirectory(dir);
+        // HP's unpacker wants to make the folder itself
+        if (maker != "HP") Directory.CreateDirectory(dir);
         var limit = TimeSpan.FromMinutes(45);
         if (file.EndsWith(".cab", StringComparison.OrdinalIgnoreCase))
             DriverCatalog.RunTool(Path.Combine(Environment.SystemDirectory, "expand.exe"), $"\"{file}\" -F:* \"{dir}\"", limit, ct);
@@ -128,7 +129,7 @@ public static class DriverPacks
             case "Intel": DriverCatalog.RunTool(file, $"-extractdrivers \"{dir}\"", limit, ct, checkExit: false); break;
             default: throw new InvalidOperationException($"Don't know how to unpack {Path.GetFileName(file)}.");
         }
-        if (!Directory.EnumerateFiles(dir, "*.inf", SearchOption.AllDirectories).Any())
+        if (!Directory.Exists(dir) || !Directory.EnumerateFiles(dir, "*.inf", SearchOption.AllDirectories).Any())
             throw new InvalidOperationException($"{Path.GetFileName(file)} didn't unpack into any drivers (.inf files).");
     }
 

@@ -107,29 +107,67 @@ public static class DriverCatalog
         return XDocument.Parse(lt > 0 ? text[lt..] : text);
     }
 
-    /// <summary>Runs a program and waits for it; throws if it fails or takes too long.</summary>
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern IntPtr CreateJobObject(IntPtr attrs, string? name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool QueryInformationJobObject(IntPtr job, int infoClass, out JobAccounting info, int size, IntPtr returned);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct JobAccounting
+    {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+
+    /// <summary>
+    /// Runs a program and waits for it and every program it starts (makers' unpackers often hand over to a
+    /// second program and exit at once); throws if it fails or takes too long.
+    /// </summary>
     public static (int Exit, string Output) RunTool(string exe, string args, TimeSpan timeout, CancellationToken ct, bool checkExit = true)
     {
-        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args)
+        IntPtr job = OperatingSystem.IsWindows() ? CreateJobObject(IntPtr.Zero, null) : IntPtr.Zero;
+        try
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-        })!;
-        var outTask = p.StandardOutput.ReadToEndAsync();
-        var errTask = p.StandardError.ReadToEndAsync();
-        var until = DateTime.UtcNow + timeout;
-        while (!p.WaitForExit(500))
-        {
-            if (ct.IsCancellationRequested || DateTime.UtcNow > until)
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args)
             {
-                try { p.Kill(true); } catch { /* already gone */ }
-                ct.ThrowIfCancellationRequested();
-                throw new TimeoutException($"{Path.GetFileName(exe)} took too long.");
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            })!;
+            if (job != IntPtr.Zero) AssignProcessToJobObject(job, p.Handle);
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var errTask = p.StandardError.ReadToEndAsync();
+            var until = DateTime.UtcNow + timeout;
+            bool Running()
+            {
+                if (!p.HasExited) return true;
+                if (job == IntPtr.Zero) return false;
+                return QueryInformationJobObject(job, 1, out var info, System.Runtime.InteropServices.Marshal.SizeOf<JobAccounting>(), IntPtr.Zero)
+                       && info.ActiveProcesses > 0;
             }
+            while (Running())
+            {
+                if (ct.IsCancellationRequested || DateTime.UtcNow > until)
+                {
+                    try { if (job != IntPtr.Zero) TerminateJobObject(job, 1); p.Kill(true); } catch { /* already gone */ }
+                    ct.ThrowIfCancellationRequested();
+                    throw new TimeoutException($"{Path.GetFileName(exe)} took too long.");
+                }
+                Thread.Sleep(500);
+            }
+            p.WaitForExit();
+            string output = (outTask.Wait(5000) ? outTask.Result : "") + (errTask.Wait(1000) ? errTask.Result : "");
+            if (checkExit && p.ExitCode != 0) throw new InvalidOperationException($"{Path.GetFileName(exe)} failed (exit code {p.ExitCode}). {output.Trim()}");
+            return (p.ExitCode, output);
         }
-        p.WaitForExit();
-        string output = (outTask.Wait(5000) ? outTask.Result : "") + (errTask.Wait(1000) ? errTask.Result : "");
-        if (checkExit && p.ExitCode != 0) throw new InvalidOperationException($"{Path.GetFileName(exe)} failed (exit code {p.ExitCode}). {output.Trim()}");
-        return (p.ExitCode, output);
+        finally
+        {
+            if (job != IntPtr.Zero) CloseHandle(job);
+        }
     }
 
     // ------------------------------------------------------------ reading the catalogs (any namespace)
@@ -180,7 +218,10 @@ public static class DriverCatalog
                     string model = Val(m, "name");
                     string id = Val(m, "systemID");
                     if (model.Length == 0 || id.Length == 0) continue;
-                    if (brandName.Length > 0 && !model.StartsWith(brandName, StringComparison.OrdinalIgnoreCase)) model = brandName + " " + model;
+                    // "5440" under Latitude -> "Latitude 5440"; not for category brands ("Dell Desktops") whose models are named in full
+                    if (brandName.Length > 0 && !brandName.Contains(' ') && !model.StartsWith(brandName, StringComparison.OrdinalIgnoreCase)
+                        && !model.StartsWith("Dell", StringComparison.OrdinalIgnoreCase))
+                        model = brandName + " " + model;
                     list.Add(new DriverPackInfo("Dell", model, "SKU", new() { id.ToUpperInvariant() }, os, "",
                         baseLoc.TrimEnd('/') + "/" + path.TrimStart('/'), Hex(Val(p, "hashMD5"), 32), sha,
                         Long(Val(p, "size")), Val(p, "dellVersion"), Val(p, "dateTime")));

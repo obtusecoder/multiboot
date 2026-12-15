@@ -82,7 +82,7 @@ public static class DriverTest
                 {
                     Check(false, $"{maker} {pick.Model}: {ex.Message}");
                     // Where did it unpack to, if anywhere? (to learn each maker's unpacker)
-                    foreach (var where in new[] { Path.Combine(dir, maker + "-x"), dir, @"C:\Drivers", @"C:\DRIVERS\SCCM", @"C:\SWTOOLS", @"C:\Lenovo", Path.Combine(dir, "SCCM") })
+                    foreach (var where in new[] { Path.Combine(dir, maker + "-x"), dir, @"C:\Drivers", @"C:\DRIVERS\SCCM", @"C:\SWTOOLS", @"C:\Lenovo", @"C:\SWSetup", Path.Combine(dir, "SCCM") })
                         if (Directory.Exists(where))
                             Console.WriteLine($"     {where}: " + string.Join(", ", Directory.EnumerateFileSystemEntries(where).Take(12).Select(Path.GetFileName)) +
                                               $" ({Directory.EnumerateFiles(where, "*.inf", SearchOption.AllDirectories).Count()} inf below)");
