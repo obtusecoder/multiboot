@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.6.3",
+    "date": "2026-12-15",
+    "changes": [
+      "Faster disk steps: one PowerShell is kept running for all disk commands instead of starting a new one each time. Each command now takes about 0.06 s instead of about 1 s, which speeds up opening a stick, Update boot menu, adding the tools partition and the steps between ISOs. (If it can't start, the app uses the old way.)",
+      "Faster copying: reading the next part of the ISO, writing to the stick and working out the SHA-256 now happen at the same time, and each file's space is reserved before it's written. The read-back check also reads the next part while checking the last.",
+      "ISO partitions of 4 GB or more use 32 KB blocks (less bookkeeping for each GB written); their size allows for this."
+    ]
+  },
+  {
     "version": "0.6.2",
     "date": "2026-12-15",
     "changes": [
