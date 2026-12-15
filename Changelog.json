@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.7.3",
+    "date": "2026-12-15",
+    "changes": [
+      "Fixed Acronis not starting since 0.6.1 (\"Error occurred while opening the file\"). Acronis's loader needs its boot file under its standard name, so it no longer gets the hidden name. On a stick that already has Acronis, click Update boot menu once to put the name back. Its partition shows in the PC's own boot list again; the other ISOs stay hidden."
+    ]
+  },
+  {
     "version": "0.7.2",
     "date": "2026-12-15",
     "changes": [

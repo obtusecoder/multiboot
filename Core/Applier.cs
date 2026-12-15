@@ -622,6 +622,7 @@ public partial class Applier
                 CasperChecked = true,
                 CasperLevel = StickEntry.CurrentCasperLevel,
                 LoaderHidden = true,
+                LoaderLevel = StickEntry.CurrentLoaderLevel,
                 Folder = GrubConfig.CleanName(e.Folder),
             };
         }
@@ -798,7 +799,8 @@ public partial class Applier
                 if (newBootWim != null && file.FullName.Equals(bootWim, StringComparison.OrdinalIgnoreCase)) continue;
                 string rel = Path.GetRelativePath(src, file.FullName);
                 // Stored under another name, so the PC's own boot list shows only the stick's menu
-                if (IsStandardLoader(rel)) rel = GrubConfig.HiddenLoader.Replace('/', Path.DirectorySeparatorChar);
+                // (except loaders that open themselves by that name, e.g. Acronis)
+                if (IsStandardLoader(rel) && !KeepsLoaderName(file.FullName)) rel = GrubConfig.HiddenLoader.Replace('/', Path.DirectorySeparatorChar);
                 copier.Copy(file.FullName, Path.Combine(target, rel), ct);
             }
             foreach (var f in extra.OrderBy(f => Path.GetFileName(f).Length).ThenBy(f => f))
@@ -866,6 +868,7 @@ public partial class Applier
                 CasperChecked = true,
                 CasperLevel = StickEntry.CurrentCasperLevel,
                 LoaderHidden = true,
+                LoaderLevel = StickEntry.CurrentLoaderLevel,
                 Folder = GrubConfig.CleanName(e.Folder),
             };
         }
@@ -995,7 +998,8 @@ public partial class Applier
     /// </summary>
     /// <summary>Entries written by older versions that still need updating (see UpgradeUbuntuEntries).</summary>
     static List<StickEntry> NeedUpgrade(IEnumerable<StickEntry> entries) =>
-        entries.Where(x => !x.WholeImage && (x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows || !x.LoaderHidden)).ToList();
+        entries.Where(x => !x.WholeImage && (x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows || !x.LoaderHidden
+                                              || x.LoaderLevel < StickEntry.CurrentLoaderLevel)).ToList();
 
     void UpgradeUbuntuEntries(int disk, string bootRoot, IEnumerable<StickEntry> entries, Action<int, int, StickEntry>? onEntry = null)
     {
@@ -1008,7 +1012,7 @@ public partial class Applier
             try
             {
                 string root = DiskService.EnsureLetter(disk, e.PartitionGuid).Letter + @":\";
-                if (!e.LoaderHidden) HideLoader(e, root, bootRoot);
+                if (!e.LoaderHidden || e.LoaderLevel < StickEntry.CurrentLoaderLevel) HideLoader(e, root, bootRoot);
                 string cfg = Path.Combine(root, Casper.GrubCfg.Replace('/', Path.DirectorySeparatorChar));
                 if (e.CasperLevel < StickEntry.CurrentCasperLevel && !e.IsWindows && File.Exists(cfg))
                 {
@@ -1060,14 +1064,44 @@ public partial class Applier
         relativePath.Replace('\\', '/').TrimStart('/').Equals(GrubConfig.StandardLoader, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// An ISO written before 0.6.1: renames its EFI\BOOT\BOOTX64.EFI to MBUSBX64.EFI so the PC's own
-    /// boot list stops showing its partition, and updates Check stick's record of it.
+    /// Boot loaders that open their own file by its standard name and fail if it's renamed
+    /// (Acronis: "Error occurred while opening the file"). Their partition keeps BOOTX64.EFI,
+    /// so it shows in the PC's own boot list, but they start.
+    /// </summary>
+    public static bool KeepsLoaderName(string loaderPath)
+    {
+        try { return KeepsLoaderName(File.ReadAllBytes(loaderPath)); }
+        catch { return false; }
+    }
+
+    public static bool KeepsLoaderName(byte[] data)
+    {
+        foreach (var marker in new[] { "acronis" })
+        {
+            var m = Encoding.ASCII.GetBytes(marker);
+            for (int i = 0; i + m.Length <= data.Length; i++)
+            {
+                int k = 0;
+                while (k < m.Length && (data[i + k] | 0x20) == m[k]) k++;
+                if (k == m.Length) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// ISOs written before 0.6.1: renames EFI\BOOT\BOOTX64.EFI to MBUSBX64.EFI so the PC's own boot list
+    /// stops showing its partition. A loader that needs its standard name (Acronis) is renamed back
+    /// instead (0.6.1 to 0.7.2 renamed those too). Check stick's record is updated to match.
     /// </summary>
     void HideLoader(StickEntry e, string root, string bootRoot)
     {
-        string from = Path.Combine(root, GrubConfig.StandardLoader.Replace('/', Path.DirectorySeparatorChar));
-        string to = Path.Combine(root, GrubConfig.HiddenLoader.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(from) && !File.Exists(to))
+        string standard = Path.Combine(root, GrubConfig.StandardLoader.Replace('/', Path.DirectorySeparatorChar));
+        string hidden = Path.Combine(root, GrubConfig.HiddenLoader.Replace('/', Path.DirectorySeparatorChar));
+        string? from = null, to = null;
+        if (File.Exists(standard) && !File.Exists(hidden) && !KeepsLoaderName(standard)) (from, to) = (standard, hidden);
+        else if (File.Exists(hidden) && !File.Exists(standard) && KeepsLoaderName(hidden)) (from, to) = (hidden, standard);
+        if (from != null && to != null)
         {
             File.SetAttributes(from, FileAttributes.Normal);
             File.Move(from, to);
@@ -1078,9 +1112,12 @@ public partial class Applier
                 int i = list.FindIndex(w => w.Path.Equals(from, StringComparison.OrdinalIgnoreCase));
                 if (i >= 0) { list[i] = list[i] with { Path = to }; StickStore.SaveHashes(bootRoot, e.Id, root, list); }
             }
-            Say($"\"{e.MenuName}\": its boot file is now hidden from the PC's own boot list (only the stick's menu shows there).");
+            Say(to == hidden
+                ? $"\"{e.MenuName}\": its boot file is now hidden from the PC's own boot list (only the stick's menu shows there)."
+                : $"\"{e.MenuName}\": its boot file has its standard name back (this loader needs it to start).");
         }
         e.LoaderHidden = true;
+        e.LoaderLevel = StickEntry.CurrentLoaderLevel;
     }
 
     PartInfo CreateToolsPartition(int disk, StickPlan plan)

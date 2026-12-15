@@ -227,6 +227,9 @@ public class StickEntry
 
     /// <summary>True once its boot file is stored as EFI\BOOT\MBUSBX64.EFI (hidden from the PC's own boot list).</summary>
     public bool LoaderHidden { get; set; }
+    /// <summary>1 = checked for loaders that must keep their standard name (0.7.3). Below that, checked at the next change or menu update.</summary>
+    public int LoaderLevel { get; set; }
+    public const int CurrentLoaderLevel = 1;
 
     /// <summary>Boot menu folder this entry is in ("" = top level).</summary>
     public string Folder { get; set; } = "";
