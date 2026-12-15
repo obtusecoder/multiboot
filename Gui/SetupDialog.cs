@@ -11,6 +11,7 @@ public class SetupDialog : Form
     readonly ComboBox postRun = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     bool loadingProfile;
 
+    readonly CheckBox usePacks = new() { Text = "Install the stick's driver pack for the PC being set up (Driver packs, on the toolbar)", AutoSize = true, Margin = new Padding(3, 12, 3, 2), Font = Theme.Strong };
     readonly CheckBox enabled = new() { Text = "Automatic setup (answers Windows Setup's questions for you)", AutoSize = true, Font = Theme.Strong };
     readonly CheckBox local = new() { Text = "Local account: no Microsoft account or internet needed", AutoSize = true };
     readonly TextBox account = new() { Width = 180, MaxLength = 20 };
@@ -78,6 +79,9 @@ public class SetupDialog : Form
         options.Controls.Add(opt);
         root.Controls.Add(options);
 
+        root.Controls.Add(usePacks);
+        root.Controls.Add(Note("Works with or without automatic setup. Setup matches the PC's model to a pack on the stick's tools partition " +
+                               "and installs it; without a match, Windows' own drivers are used."));
         root.Controls.Add(new Label { Text = "Drivers added to Setup (e.g. Intel RST/VMD so Setup can see the disk):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = Theme.Strong });
         root.Controls.Add(drivers);
         var drvButtons = new FlowLayoutPanel { AutoSize = true };
@@ -206,6 +210,7 @@ public class SetupDialog : Form
         key.Text = v.ProductKey;
         drivers.Items.Clear();
         foreach (var d in v.DriverFolders) drivers.Items.Add(d);
+        usePacks.Checked = v.UseDriverPacks;
         SetPostFolder(v.PostInstallFolder, v.PostInstallRun);
     }
 
@@ -247,6 +252,7 @@ public class SetupDialog : Form
         o.Edition = (SetupEdition)Math.Max(0, edition.SelectedIndex);
         o.ProductKey = key.Text.Trim();
         o.DriverFolders = drivers.Items.Cast<string>().ToList();
+        o.UseDriverPacks = usePacks.Checked;
         o.PostInstallFolder = postFolder.Text;
         o.PostInstallRun = postFolder.Text.Length > 0 ? postRun.SelectedItem as string ?? "" : "";
     }

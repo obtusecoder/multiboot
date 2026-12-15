@@ -11,7 +11,7 @@ public static class Icons
 {
     public const string Refresh = "", Check = "", Sync = "", Download = "", Copy = "",
         Print = "", Tools = "", Drive = "", Delete = "", Command = "", Add = "",
-        Up = "", Down = "", Folder = "";
+        Up = "", Down = "", Folder = "", Drivers = "";
 
     static readonly FontFamily? Family = Find("Segoe Fluent Icons") ?? Find("Segoe MDL2 Assets");
 

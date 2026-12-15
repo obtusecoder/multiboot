@@ -70,13 +70,29 @@ public static class DriverTest
                     DriverPacks.Download(http, pick.Url, f, null, ct).GetAwaiter().GetResult();
                     DriverPacks.CheckHash(f, pick.Md5, pick.Sha256);
                     string x = Path.Combine(dir, maker + "-x");
-                    DriverPacks.Extract(maker, f, x, ct);
+                    var swx = System.Diagnostics.Stopwatch.StartNew();
+                    try { DriverPacks.Extract(maker, f, x, ct); }
+                    finally { Console.WriteLine($"     unpacking took {swx.Elapsed.TotalSeconds:0} s"); }
                     var infs = Directory.EnumerateFiles(x, "*.inf", SearchOption.AllDirectories).ToList();
                     Check(infs.Count > 0, $"{maker} {pick.Model}: downloaded {Format.Size(new FileInfo(f).Length)}, checksum OK, unpacked {infs.Count} inf " +
                                           $"({infs.Count(DriverPacks.IsStorageInf)} disk-controller) in {sw.Elapsed.TotalSeconds:0} s");
                     try { Directory.Delete(x, true); File.Delete(f); } catch { }
                 }
-                catch (Exception ex) { Check(false, $"{maker} {pick.Model}: {ex.Message}"); }
+                catch (Exception ex)
+                {
+                    Check(false, $"{maker} {pick.Model}: {ex.Message}");
+                    // Where did it unpack to, if anywhere? (to learn each maker's unpacker)
+                    foreach (var where in new[] { Path.Combine(dir, maker + "-x"), dir, @"C:\Drivers", @"C:\DRIVERS\SCCM", @"C:\SWTOOLS", @"C:\Lenovo", Path.Combine(dir, "SCCM") })
+                        if (Directory.Exists(where))
+                            Console.WriteLine($"     {where}: " + string.Join(", ", Directory.EnumerateFileSystemEntries(where).Take(12).Select(Path.GetFileName)) +
+                                              $" ({Directory.EnumerateFiles(where, "*.inf", SearchOption.AllDirectories).Count()} inf below)");
+                    string f2 = Path.Combine(dir, pick.FileName);
+                    if (File.Exists(f2))
+                    {
+                        var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(f2);
+                        Console.WriteLine($"     file: {vi.FileDescription} / {vi.CompanyName} / {vi.InternalName} / {vi.OriginalFilename} / {vi.ProductName} {vi.ProductVersion}");
+                    }
+                }
             }
 
         // ---- the install script, matched against this PC's own BIOS IDs

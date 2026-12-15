@@ -19,7 +19,7 @@ public partial class MainForm : Form
 
     // --- toolbar (whole-stick actions)
     readonly ToolStrip toolbar = new() { GripStyle = ToolStripGripStyle.Hidden, ImageScalingSize = new Size(22, 22), Padding = new Padding(6, 2, 6, 2) };
-    ToolStripButton tbCheck = null!, tbBootMenu = null!, tbNewer = null!, tbCopy = null!, tbReport = null!, tbTools = null!, tbTest = null!, tbErase = null!, tbCli = null!;
+    ToolStripButton tbCheck = null!, tbBootMenu = null!, tbNewer = null!, tbCopy = null!, tbReport = null!, tbTools = null!, tbDrivers = null!, tbTest = null!, tbErase = null!, tbCli = null!;
 
     // --- entries
     readonly ListView list = new()
@@ -158,6 +158,8 @@ public partial class MainForm : Form
         tbReport = Tool("Report", Icons.Print, "A printable page of what's on the stick: ISOs, versions, checksums, sizes, last check.", SaveReport);
         toolbar.Items.Add(new ToolStripSeparator());
         tbTools = Tool("Tools partition", Icons.Tools, "An exFAT partition at the end of the stick for your own files and portable tools.\nChoose its size, or none.", () => ChooseTools());
+        tbDrivers = Tool("Driver packs", Icons.Drivers, "Driver packs for Dell, HP and Lenovo models, Intel storage drivers and Windows Update drivers,\n" +
+            "installed by the stick's Windows installers on the PC being set up. Kept on the tools partition.", ShowDriverPacks);
         tbTest = Tool("Test drive", Icons.Drive, "Checks the drive really holds its size (fake drives don't). ERASES the drive.", TestCapacity);
         tbErase = Tool("Erase and start again", Icons.Delete, "Start a new stick on this drive (nothing is erased until you build).", StartFresh);
         toolbar.Items.Add(new ToolStripSeparator());
@@ -1266,6 +1268,7 @@ public partial class MainForm : Form
         tbNewer.Enabled = !busy && stick && newer.Count > 0;
         tbNewer.Text = newer.Count > 0 ? $"Newer ISOs ({newer.Count})" : "Newer ISOs";
         tbTools.Enabled = have;
+        tbDrivers.Enabled = idleStick;
         tbTest.Enabled = have;
         tbErase.Enabled = !busy && stick;
         tbCli.Enabled = !busy;
@@ -1571,6 +1574,62 @@ public partial class MainForm : Form
             MessageBox.Show(this, "The copy didn't finish:\n\n" + ex.Message + (applier.LogFilePath != null ? $"\n\nLog: {applier.LogFilePath}" : ""),
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    async void ShowDriverPacks()
+    {
+        if (plan is not { Fresh: false, Opened: not null } p || busy) return;
+        if (p.Opened.Manifest.ToolsPartitionGuid is not string toolsGuid)
+        {
+            MessageBox.Show(this, "Driver packs are kept on the stick's tools partition, and this stick doesn't have one.\n\n" +
+                                  "Make one first (each model's pack takes about 1 to 4 GB), apply it, then open Driver packs again.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ChooseTools();
+            return;
+        }
+        DriverStore store;
+        long free;
+        SetBusy(true);
+        ShowWorking("Reading the driver packs on the stick...");
+        try
+        {
+            (store, free) = await Task.Run(() =>
+            {
+                var t = DiskService.EnsureLetter(p.Disk.Number, toolsGuid);
+                string root = t.Letter + @":\";
+                return (DriverPacks.Load(root), new DriveInfo(root).AvailableFreeSpace);
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "The tools partition couldn't be read:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        finally { HideWorking(); SetBusy(false); }
+
+        var hookless = p.Opened.Manifest.Entries.Where(e => e.IsWindows && !e.DriverHooks).ToList();
+        using var dlg = new DriverPacksDialog(store, free, hookless);
+        if (dlg.ShowDialog(this) != DialogResult.OK || !dlg.Changes.Any) return;
+        var changes = dlg.Changes;
+        var applier = new Applier();
+        applier.Log += Log;
+        applier.Progress += pct => Ui(() => progress.Value = Math.Clamp(pct, 0, 100));
+        applier.Status += info => Ui(() => ShowStatus(info));
+        try
+        {
+            bool done = await RunJob("Stop", token => Task.Run(() => applier.ApplyDrivers(p.Disk, p.Opened, changes, token), token));
+            activityLabel.Text = done ? "Driver packs updated" : "Stopped";
+            if (done) MessageBox.Show(this, "The driver packs on the stick are up to date.\n\nEject the USB drive safely before removing it.", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            activityLabel.Text = "Driver packs: failed";
+            ShowLog(true);
+            MessageBox.Show(this, "The driver packs couldn't be changed:\n\n" + ex.Message + (applier.LogFilePath != null ? $"\n\nLog: {applier.LogFilePath}" : ""),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally { OpenSelectedDisk(expectStick: true); }
     }
 
     async void ShowNewer()

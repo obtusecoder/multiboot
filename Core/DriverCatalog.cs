@@ -89,8 +89,17 @@ public static class DriverCatalog
             string outDir = Path.Combine(CacheDir, Path.GetFileNameWithoutExtension(name));
             Directory.CreateDirectory(outDir);
             foreach (var old in Directory.GetFiles(outDir)) File.Delete(old);
-            RunTool(Path.Combine(Environment.SystemDirectory, "expand.exe"), $"\"{file}\" -F:* \"{outDir}\"", TimeSpan.FromMinutes(5), ct);
-            xml = Directory.GetFiles(outDir, "*.xml").FirstOrDefault() ?? throw new InvalidOperationException("the catalog had no XML file inside");
+            xml = Path.Combine(outDir, Path.GetFileNameWithoutExtension(name) + ".xml");
+            var (_, output) = RunTool(Path.Combine(Environment.SystemDirectory, "expand.exe"), $"\"{file}\" \"{xml}\"", TimeSpan.FromMinutes(5), ct, checkExit: false);
+            if (!File.Exists(xml)) xml = Directory.GetFiles(outDir, "*.xml").FirstOrDefault() ?? "";
+            if (xml.Length == 0)
+            {
+                var head = new byte[8];
+                using (var f = File.OpenRead(file)) f.Read(head, 0, 8);
+                long len = new FileInfo(file).Length;
+                try { File.Delete(file); } catch { /* fetched again next time */ }
+                throw new InvalidOperationException($"the catalog couldn't be unpacked ({len} bytes, starts {Convert.ToHexString(head)}; expand said: {output.Trim()})");
+            }
         }
         // Some catalogs start with a byte-order mark or stray bytes before "<"
         string text = await File.ReadAllTextAsync(xml, ct);
@@ -99,14 +108,14 @@ public static class DriverCatalog
     }
 
     /// <summary>Runs a program and waits for it; throws if it fails or takes too long.</summary>
-    public static int RunTool(string exe, string args, TimeSpan timeout, CancellationToken ct, bool checkExit = true)
+    public static (int Exit, string Output) RunTool(string exe, string args, TimeSpan timeout, CancellationToken ct, bool checkExit = true)
     {
         using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
         })!;
-        _ = p.StandardOutput.ReadToEndAsync();
-        _ = p.StandardError.ReadToEndAsync();
+        var outTask = p.StandardOutput.ReadToEndAsync();
+        var errTask = p.StandardError.ReadToEndAsync();
         var until = DateTime.UtcNow + timeout;
         while (!p.WaitForExit(500))
         {
@@ -117,8 +126,10 @@ public static class DriverCatalog
                 throw new TimeoutException($"{Path.GetFileName(exe)} took too long.");
             }
         }
-        if (checkExit && p.ExitCode != 0) throw new InvalidOperationException($"{Path.GetFileName(exe)} failed (exit code {p.ExitCode}).");
-        return p.ExitCode;
+        p.WaitForExit();
+        string output = (outTask.Wait(5000) ? outTask.Result : "") + (errTask.Wait(1000) ? errTask.Result : "");
+        if (checkExit && p.ExitCode != 0) throw new InvalidOperationException($"{Path.GetFileName(exe)} failed (exit code {p.ExitCode}). {output.Trim()}");
+        return (p.ExitCode, output);
     }
 
     // ------------------------------------------------------------ reading the catalogs (any namespace)
