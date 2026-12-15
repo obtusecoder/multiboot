@@ -57,6 +57,107 @@ public static class RawDisk
         WriteAndVerify(vh, 0, regions, progress, ct);
     }
 
+    /// <summary>
+    /// Opens the partition for raw access (the disk directly, or the partition's own volume locked and
+    /// dismounted if Windows made one for it) and runs the action with the handle and the partition's start.
+    /// </summary>
+    static T WithPartition<T>(int disk, PartInfo part, Action<string>? log, Func<SafeFileHandle, long, T> action)
+    {
+        try
+        {
+            using var h = Open($@"\\.\PhysicalDrive{disk}");
+            return action(h, part.Offset);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or Win32Exception)
+        {
+            if (DiskService.VolumePath(disk, part.Guid) == null) throw;
+            log?.Invoke($"    (Using the partition's own volume: {ex.Message})");
+        }
+        string path = DiskService.VolumePath(disk, part.Guid)!.TrimEnd('\\').Replace(@"\\?\", @"\\.\");
+        using var vh = Open(path);
+        if (!DeviceIoControl(vh, FsctlLockVolume, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Couldn't lock the partition");
+        DeviceIoControl(vh, FsctlDismountVolume, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero);
+        return action(vh, 0);
+    }
+
+    /// <summary>
+    /// Writes a whole file (an ISO image) to the start of the partition, then reads it back uncached and
+    /// returns the SHA-256 of what was read back (lower case). progress gets (done, total) over both passes.
+    /// </summary>
+    public static string WriteFile(int disk, PartInfo part, string file, Action<long, long>? progress, Action<string>? log, CancellationToken ct)
+    {
+        long length = new FileInfo(file).Length;
+        if (length > part.Size) throw new InvalidOperationException("The partition is smaller than the ISO.");
+        return WithPartition(disk, part, log, (h, start) =>
+        {
+            WriteStream(h, start, file, length, (d) => progress?.Invoke(d, length * 2), ct);
+            return HashRange(h, start, length, d => progress?.Invoke(length + d, length * 2), ct);
+        });
+    }
+
+    /// <summary>SHA-256 of the first `length` bytes of the partition, read uncached (for Check stick).</summary>
+    public static string HashPartition(int disk, PartInfo part, long length, Action<long>? progress, Action<string>? log, CancellationToken ct) =>
+        WithPartition(disk, part, log, (h, start) => HashRange(h, start, length, progress, ct));
+
+    static unsafe void WriteStream(SafeFileHandle h, long start, string file, long length, Action<long>? progress, CancellationToken ct)
+    {
+        void* mem = NativeMemory.AlignedAlloc(Chunk, 4096);
+        try
+        {
+            var buf = new Span<byte>(mem, Chunk);
+            using var src = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
+            long pos = 0;
+            while (pos < length)
+            {
+                ct.ThrowIfCancellationRequested();
+                int want = (int)Math.Min(Chunk, length - pos), got = 0;
+                while (got < want)
+                {
+                    int n = src.Read(buf[got..want]);
+                    if (n <= 0) throw new IOException("The ISO file ended early while it was being written.");
+                    got += n;
+                }
+                // Uncached writes must be whole 4 KB blocks: the last one is padded with zeros (the partition has room)
+                int len = (got + 4095) & ~4095;
+                if (len > got) buf[got..len].Clear();
+                RandomAccess.Write(h, buf[..len], start + pos);
+                pos += got;
+                progress?.Invoke(pos);
+            }
+            RandomAccess.FlushToDisk(h);
+        }
+        finally { NativeMemory.AlignedFree(mem); }
+    }
+
+    static unsafe string HashRange(SafeFileHandle h, long start, long length, Action<long>? progress, CancellationToken ct)
+    {
+        void* mem = NativeMemory.AlignedAlloc(Chunk, 4096);
+        try
+        {
+            var buf = new Span<byte>(mem, Chunk);
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            long pos = 0;
+            while (pos < length)
+            {
+                ct.ThrowIfCancellationRequested();
+                int want = (int)Math.Min(Chunk, length - pos);
+                int len = (want + 4095) & ~4095, got = 0;
+                while (got < len)
+                {
+                    int n = RandomAccess.Read(h, buf[got..len], start + pos + got);
+                    if (n <= 0) throw new IOException("The USB drive stopped returning data while it was being read back.");
+                    got += n;
+                }
+                sha.AppendData(buf[..want]);
+                pos += want;
+                progress?.Invoke(pos);
+            }
+            return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+        }
+        finally { NativeMemory.AlignedFree(mem); }
+    }
+
     /// <summary>Writes every region at baseOffset + its offset, then reads them all back and compares.</summary>
     public static unsafe void WriteAndVerify(SafeFileHandle h, long baseOffset, List<ExtFs.Region> regions, Action<long, long>? progress, CancellationToken ct)
     {

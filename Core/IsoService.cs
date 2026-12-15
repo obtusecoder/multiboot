@@ -47,6 +47,55 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
         catch { /* not mounted any more - nothing to do */ }
     }
 
+    /// <summary>The ISO's own GRUB menu, as a path from the ISO's root ("/boot/grub/grub.cfg"); null if it has none.</summary>
+    static string? WholeImageMenu(string root)
+    {
+        foreach (var rel in new[] { "boot/grub/grub.cfg", "EFI/boot/grub.cfg", "boot/grub2/grub.cfg" })
+            if (File.Exists(Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar)))) return "/" + rel;
+        return null;
+    }
+
+    /// <summary>The kernel of the first "linux" line in a GRUB menu file (path only); empty if there is none.</summary>
+    public static string FirstKernel(string cfgPath)
+    {
+        try
+        {
+            foreach (var raw in File.ReadLines(cfgPath))
+            {
+                var parts = raw.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && parts[0] is "linux" or "linuxefi" && parts[1].StartsWith('/') && !parts[1].Contains('$'))
+                    return parts[1];
+            }
+        }
+        catch { /* no kernel to check */ }
+        return "";
+    }
+
+    /// <summary>
+    /// GRUB's id for an ISO 9660 filesystem: its "modified" date from the primary volume descriptor
+    /// (sector 16), as "YYYY-MM-DD-hh-mm-ss-cc". Empty if the ISO has none.
+    /// </summary>
+    public static string Iso9660Uuid(string isoPath)
+    {
+        try
+        {
+            using var f = File.OpenRead(isoPath);
+            var pvd = new byte[2048];
+            f.Position = 16 * 2048;
+            if (f.Read(pvd, 0, pvd.Length) != pvd.Length) return "";
+            return Iso9660Uuid(pvd);
+        }
+        catch { return ""; }
+    }
+
+    public static string Iso9660Uuid(byte[] pvd)
+    {
+        if (pvd[0] != 1 || System.Text.Encoding.ASCII.GetString(pvd, 1, 5) != "CD001") return "";
+        string d = System.Text.Encoding.ASCII.GetString(pvd, 830, 16);
+        if (!d.All(char.IsAsciiDigit) || d.All(c => c == '0')) return "";
+        return $"{d[..4]}-{d[4..6]}-{d[6..8]}-{d[8..10]}-{d[10..12]}-{d[12..14]}-{d[14..16]}";
+    }
+
     /// <summary>
     /// Opens the ISO and checks it can be used: it must boot on UEFI, and every file
     /// must fit on FAT32 (Windows' install.wim is the exception: it gets split).
@@ -85,21 +134,37 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
             if (File.Exists(esd)) iso.EsdBytes = new FileInfo(esd).Length;
 
             iso.FileCount = new DirectoryInfo(root).EnumerateDirectories("*", SearchOption.AllDirectories).Count();
+            FileInfo? tooBig = null;
             foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", SearchOption.AllDirectories))
             {
                 iso.FileCount++;
                 iso.ContentBytes += f.Length;
                 bool isTheWim = f.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)
                                 || f.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase);
-                if (f.Length > Format.Fat32MaxFile && !isTheWim)
+                if (f.Length > Format.Fat32MaxFile && !isTheWim) tooBig ??= f;
+            }
+            iso.FileBytes = new FileInfo(iso.Path).Length;
+            if (tooBig != null)
+            {
+                // Linux with a file over 4 GB (Kali's filesystem.squashfs): the whole ISO goes on the stick unchanged
+                string? menu = iso.IsWindows ? null : WholeImageMenu(root);
+                string uuid = menu == null ? "" : Iso9660Uuid(iso.Path);
+                if (menu == null || uuid.Length == 0)
                     throw new InvalidOperationException(
-                        $"{iso.FileName} contains {f.Name} ({Format.Size(f.Length)}), which is too big for FAT32 " +
-                        "and can't be split.");
+                        $"{iso.FileName} contains {tooBig.Name} ({Format.Size(tooBig.Length)}), which is too big for FAT32 " +
+                        "and can't be split" + (iso.IsWindows ? "." : ", and it has no GRUB menu (boot\\grub\\grub.cfg) the stick could start it from."));
+                iso.WholeImage = true;
+                iso.MenuFile = menu;
+                iso.FsUuid = uuid;
+                iso.MenuKernel = FirstKernel(Path.Combine(root, menu.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
+                log?.Invoke($"{iso.FileName}: {tooBig.Name} is {Format.Size(tooBig.Length)}, too big for FAT32, so the whole ISO is " +
+                            "written to its own partition unchanged and started with its own menu.");
             }
 
             // Ubuntu-type live system: how it starts, so a "keeps your files" entry can be offered
+            // (not for a whole-image ISO: its files can't be changed, so it starts from its own menu)
             string grubCfg = Path.Combine(root, Casper.GrubCfg.Replace('/', Path.DirectorySeparatorChar));
-            if (!iso.IsWindows && File.Exists(grubCfg))
+            if (!iso.IsWindows && !iso.WholeImage && File.Exists(grubCfg))
             {
                 string text = File.ReadAllText(grubCfg);
                 iso.Casper = Casper.Parse(text);

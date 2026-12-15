@@ -587,7 +587,7 @@ public partial class MainForm : Form
 
         var iso = e.NewIso;
         details.Controls.Add(Heading(GrubConfig.CleanName(e.MenuName)));
-        string type = iso?.TypeText ?? (e.Existing!.IsWindows ? "Windows" : e.Casper != null ? "Ubuntu-type live system" : "Other (UEFI)");
+        string type = iso?.TypeText ?? (e.Existing!.IsWindows ? "Windows" : e.Existing.WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : e.Casper != null ? "Ubuntu-type live system" : "Other (UEFI)");
         details.Controls.Add(Small($"{e.StatusText} · {type} · {e.SizeText}"));
         details.Controls.Add(Small(e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {Path.GetFileName(iso!.Path)}" : Path.GetFileName(e.FileText)));
         details.Controls.Add(Small("SHA-256: " + e.HashText, e.NeedsWrite && iso!.HashStatus == HashStatus.Mismatch ? Theme.Danger : null));

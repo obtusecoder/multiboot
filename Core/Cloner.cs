@@ -102,10 +102,20 @@ public partial class Applier
                 Step($"[{i + 1}/{keep.Count}] Copying \"{e.MenuName}\"");
                 SetActivity($"Copying {i + 1} of {keep.Count}: {e.MenuName}", true);
                 long off = Layout.Take(free, src.Size) ?? throw new InvalidOperationException($"No room for \"{e.MenuName}\".");
-                var p = DiskService.CreateFat32(target.Number, off, src.Size, string.IsNullOrEmpty(e.FatLabel) ? "MBUSB" : e.FatLabel, DiskService.ClusterFor(src.Size));
-                string srcRoot = DiskService.EnsureLetter(source.Number, e.PartitionGuid).Letter + @":\";
-                CopyFiles(srcRoot, p.Letter + @":\", e.MenuName, ct);
-                DiskService.RemoveDriveLetter(source.Number, e.PartitionGuid);
+                PartInfo p;
+                if (e.WholeImage)
+                {
+                    // The whole ISO image: copied as it is, block for block
+                    p = DiskService.CreateLinuxPartition(target.Number, off, src.Size);
+                    RawCopy(source.Number, src.Offset, target.Number, p, src.Size, ct);
+                }
+                else
+                {
+                    p = DiskService.CreateFat32(target.Number, off, src.Size, string.IsNullOrEmpty(e.FatLabel) ? "MBUSB" : e.FatLabel, DiskService.ClusterFor(src.Size));
+                    string srcRoot = DiskService.EnsureLetter(source.Number, e.PartitionGuid).Letter + @":\";
+                    CopyFiles(srcRoot, p.Letter + @":\", e.MenuName, ct);
+                    DiskService.RemoveDriveLetter(source.Number, e.PartitionGuid);
+                }
                 var copy = JsonSerializer.Deserialize<StickEntry>(JsonSerializer.Serialize(e))!;
                 copy.PartitionGuid = p.Guid;
                 copy.PartitionBytes = p.Size;

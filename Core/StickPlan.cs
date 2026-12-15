@@ -331,7 +331,8 @@ public class StickPlan
             if (e.IsReplace)
             {
                 var part = parts.FirstOrDefault(p => p.Guid.Equals(e.Existing!.PartitionGuid, StringComparison.OrdinalIgnoreCase));
-                if (part != null && part.Size >= e.NeededBytes)
+                // A whole-image ISO (or one replacing it) always gets a new partition: it isn't FAT32
+                if (part != null && part.Size >= e.NeededBytes && !e.NewIso!.WholeImage && !e.Existing!.WholeImage)
                 {
                     sp.InPlace.Add(e.Id);
                     continue;
@@ -489,7 +490,7 @@ public class StickPlan
                         problems.Add($"{iso.FileName}: driver folder not found: {folder}");
                     else if (!Directory.EnumerateFiles(folder, "*.inf", SearchOption.AllDirectories).Any())
                         problems.Add($"{iso.FileName}: no drivers (.inf files) in {folder}");
-                if (e.NeededBytes > Fat32MaxVolume)
+                if (e.NeededBytes > Fat32MaxVolume && !iso.WholeImage)
                     problems.Add($"{iso.FileName} is too large for a single FAT32 partition (over 32 GB).");
             }
         }

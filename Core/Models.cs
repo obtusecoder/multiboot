@@ -95,10 +95,25 @@ public class IsoImage
     public int FileCount { get; set; }
 
     /// <summary>Most the partition's 32 KB blocks can waste: up to one block per file and folder.</summary>
-    public long BlockSlackBytes => (long)FileCount * DiskService.IsoCluster;
+    public long BlockSlackBytes => WholeImage ? 0 : (long)FileCount * DiskService.IsoCluster;
+
+    /// <summary>
+    /// A Linux ISO with a file too big for FAT32 (e.g. Kali's 4.3 GB filesystem.squashfs): written to
+    /// the stick unchanged, as the whole ISO image in a partition of its own. The stick's menu opens the
+    /// ISO's own GRUB menu from it, and the live system finds its files there by itself.
+    /// </summary>
+    public bool WholeImage { get; set; }
+    /// <summary>Size of the ISO file (what a whole-image partition holds).</summary>
+    public long FileBytes { get; set; }
+    /// <summary>The ISO's filesystem id as GRUB shows it ("2026-11-20-14-03-12-00"), used to find its partition.</summary>
+    public string FsUuid { get; set; } = "";
+    /// <summary>The ISO's own GRUB menu file, e.g. "/boot/grub/grub.cfg".</summary>
+    public string MenuFile { get; set; } = "";
+    /// <summary>Kernel of its first menu line (for Check this PC), e.g. "/live/vmlinuz"; empty if none was found.</summary>
+    public string MenuKernel { get; set; } = "";
 
     /// <summary>Space the ISO's files will take on the stick (plus any post-install files).</summary>
-    public long OnStickBytes => (NeedsEsdConvert
+    public long OnStickBytes => WholeImage ? FileBytes : (NeedsEsdConvert
         ? ContentBytes - EsdBytes + (long)(EsdBytes * EsdToWimGrowth)
         : ContentBytes) + PostInstallBytes;
 
@@ -137,7 +152,7 @@ public class IsoImage
     /// <summary>The ISO's "safe graphics" start-up (nomodeset), if it has one.</summary>
     public CasperBoot? CasperSafe { get; set; }
 
-    public string TypeText => IsWindows ? "Windows" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
+    public string TypeText => IsWindows ? "Windows" : WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
 }
 
 /// <summary>
@@ -219,6 +234,12 @@ public class StickEntry
     /// <summary>Last Check stick of this entry: when, and whether everything matched (null = never checked).</summary>
     public DateTime? LastCheckUtc { get; set; }
     public bool? LastCheckOk { get; set; }
+
+    /// <summary>Written as the whole ISO image (see IsoImage.WholeImage): no files, no FAT32.</summary>
+    public bool WholeImage { get; set; }
+    public string FsUuid { get; set; } = "";
+    public string MenuFile { get; set; } = "";
+    public string MenuKernel { get; set; } = "";
 
     /// <summary>Ubuntu's saved-files partition (ext4, label "writable"), if this entry has one.</summary>
     public string? PersistPartitionGuid { get; set; }

@@ -170,11 +170,13 @@ public partial class Applier
 
             // Work out how much there is to read, for the progress bar
             var lists = new List<(StickEntry Entry, string Root, List<WrittenFile> Files)>();
+            var images = new List<(StickEntry Entry, PartInfo Part)>();   // whole-ISO partitions: hashed as a whole
             foreach (var e in stick.Manifest.Entries)
             {
                 ct.ThrowIfCancellationRequested();
                 var part = stick.Partitions.FirstOrDefault(p => p.Guid.Equals(e.PartitionGuid, StringComparison.OrdinalIgnoreCase));
                 if (part == null) { results.Add(new CheckLine(e.MenuName, "Its partition is missing from the stick", false)); continue; }
+                if (e.WholeImage) { images.Add((e, part)); continue; }
                 string root = DiskService.EnsureLetter(disk.Number, e.PartitionGuid).Letter + @":\";
                 var files = StickStore.LoadHashes(bootRoot, e.Id, root);
                 if (files == null)
@@ -190,8 +192,24 @@ public partial class Applier
                     ? new CheckLine(e.MenuName + ": saved files", "Partition present (its contents change each time Ubuntu runs, so they aren't compared)", true)
                     : new CheckLine(e.MenuName + ": saved files", "The saved-files partition is missing. Turn saved files off and on again for this entry.", false));
 
-            long total = Math.Max(1, lists.Sum(l => l.Files.Sum(f => f.Length)));
+            long total = Math.Max(1, lists.Sum(l => l.Files.Sum(f => f.Length)) + images.Sum(x => x.Entry.ContentBytes));
             long doneBytes = 0;
+            for (int i = 0; i < images.Count; i++)
+            {
+                var (e, part) = images[i];
+                Step($"Checking \"{e.MenuName}\" (the whole ISO, {Format.Size(e.ContentBytes)})");
+                itemBase = doneBytes;
+                itemTotal = e.ContentBytes;
+                SetActivity($"Checking {e.MenuName} (whole ISO)", true);
+                long baseBytes = doneBytes;
+                string got = RawDisk.HashPartition(disk.Number, part, e.ContentBytes, b => Report(baseBytes + b, total), Say, ct);
+                doneBytes += e.ContentBytes;
+                bool same = got.Equals(e.IsoSha256, StringComparison.OrdinalIgnoreCase);
+                results.Add(same
+                    ? new CheckLine(e.MenuName, $"OK (whole ISO, {Format.Size(e.ContentBytes)}, SHA-256 matches)", true)
+                    : new CheckLine(e.MenuName, "The ISO on the stick doesn't match what was written (SHA-256 differs). Replace this ISO; if it happens again, the USB drive may be failing.", false));
+                Say(same ? "    OK: SHA-256 matches the ISO." : $"    DOESN'T MATCH: read {got}, expected {e.IsoSha256}");
+            }
             for (int i = 0; i < lists.Count; i++)
             {
                 var (e, root, files) = lists[i];
@@ -225,7 +243,7 @@ public partial class Applier
                 // Remembered on the stick, for the summary when it's opened and the stick report
                 var m = Clone(stick.Manifest);
                 var now = DateTime.UtcNow;
-                foreach (var (e, _, _) in lists)
+                foreach (var e in lists.Select(l => l.Entry).Concat(images.Select(x => x.Entry)))
                 {
                     var me = m.Entries.First(x => x.Id == e.Id);
                     me.LastCheckUtc = now;
@@ -483,6 +501,7 @@ public partial class Applier
                 foreach (var e in stick.Manifest.Entries)
                 {
                     if (!stick.Partitions.Any(p => p.Guid.Equals(e.PartitionGuid, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (e.WholeImage) continue;   // Linux-type partition: Windows never gives it a letter
                     if (e.NeedsDriveLetter == null)
                     {
                         // Stick from before 0.3.4: look at the partition's files to tell
@@ -534,8 +553,96 @@ public partial class Applier
     /// partition at the size it really needs, copies the files and reads them back.
     /// If it's cancelled or fails, the unfinished partition is removed again.
     /// </summary>
+    /// <summary>
+    /// A Linux ISO with a file over 4 GB: the ISO image itself is written into a Linux-type partition
+    /// (Windows leaves those alone), read back, and its SHA-256 compared with the ISO's.
+    /// </summary>
+    StickEntry WriteWholeImage(StickPlan plan, PlanEntry e, IsoImage iso, string what, CancellationToken ct)
+    {
+        int disk = plan.Disk.Number;
+        PartInfo? created = null;
+        bool complete = false, touchedOld = false;
+        try
+        {
+            long needed = Layout.PartitionBytes(iso.FileBytes);
+            Step($"Creating the partition for {iso.FileName} ({Format.Size(needed)}, the whole ISO unchanged)", show: false);
+            SetActivity($"Preparing {what}", false, "Creating its partition");
+            if (e.IsReplace && DiskService.GetPartitions(disk).FirstOrDefault(p => p.Guid.Equals(e.Existing!.PartitionGuid, StringComparison.OrdinalIgnoreCase)) is PartInfo old)
+            {
+                touchedOld = true;
+                DiskService.RemovePartition(disk, old.Guid);
+            }
+            var free = Layout.FreeExtents(plan.Disk.SizeBytes, DiskService.GetPartitions(disk).Select(p => (p.Offset, p.Size)));
+            long off = Layout.Take(free, needed)
+                ?? throw new InvalidOperationException($"Not enough free space on the stick for {iso.FileName}: it needs {Format.Size(needed)}, " +
+                                                       $"the largest free space is {Format.Size(Layout.Largest(free))}.");
+            var part = DiskService.CreateLinuxPartition(disk, off, needed);
+            created = part;
+
+            Say($"    Writing the whole ISO ({Format.Size(iso.FileBytes)}) to its partition, then reading it back...");
+            long baseWork = workDone;
+            itemBase = baseWork;
+            itemTotal = iso.FileBytes;
+            SetActivity($"Copying {what}", true);
+            bool checking = false;
+            string readBack = RawDisk.WriteFile(disk, part, iso.Path, (done, total) =>
+            {
+                if (!checking && done > iso.FileBytes)
+                {
+                    checking = true;
+                    itemBase = baseWork + iso.FileBytes;
+                    SetActivity($"Checking {what} (reading it back from the stick)", true);
+                }
+                Report(baseWork + done, totalWork);
+            }, Say, ct);
+            workDone += iso.FileBytes * 2;
+            if (!string.IsNullOrEmpty(iso.Sha256) && !readBack.Equals(iso.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"{iso.FileName} didn't read back from the USB drive as written (SHA-256 differs). The USB drive may be faulty.");
+            Say("    Verified: what's on the stick has the same SHA-256 as the ISO.");
+
+            complete = true;
+            return new StickEntry
+            {
+                Id = e.Id,
+                MenuName = GrubConfig.CleanName(e.MenuName),
+                IsoFileName = iso.FileName,
+                IsoSha256 = iso.Sha256,
+                HashStatus = iso.HashStatus,
+                HashSource = iso.ExpectedSource,
+                OriginalLabel = iso.VolumeLabel,
+                PartitionGuid = part.Guid,
+                PartitionBytes = part.Size,
+                ContentBytes = iso.FileBytes,
+                WrittenUtc = DateTime.UtcNow,
+                WholeImage = true,
+                FsUuid = iso.FsUuid,
+                MenuFile = iso.MenuFile,
+                MenuKernel = iso.MenuKernel,
+                NeedsDriveLetter = false,
+                CasperChecked = true,
+                CasperLevel = StickEntry.CurrentCasperLevel,
+                LoaderHidden = true,
+                Folder = GrubConfig.CleanName(e.Folder),
+            };
+        }
+        finally
+        {
+            if (!complete)
+            {
+                if (created != null)
+                {
+                    try { DiskService.RemovePartition(disk, created.Guid); Say("    Removed the unfinished partition, so its space is free again."); }
+                    catch (Exception ex) { Say("    (Couldn't remove the unfinished partition: " + ex.Message + ")"); }
+                }
+                if (e.IsReplace && !touchedOld) restoreOnExit.Add((e.Id, e.Existing!));
+            }
+        }
+    }
+
     StickEntry? WriteOne(StickPlan plan, PlanEntry e, IsoImage iso, string label, string what, string bootRoot, CancellationToken ct)
     {
+        if (iso.WholeImage) return WriteWholeImage(plan, e, iso, what, ct);
+
         int disk = plan.Disk.Number;
         bool touchedOld = false;
         PartInfo? created = null;
@@ -638,7 +745,7 @@ public partial class Applier
                 ? DiskService.GetPartitions(disk).FirstOrDefault(p => p.Guid.Equals(e.Existing!.PartitionGuid, StringComparison.OrdinalIgnoreCase))
                 : null;
             PartInfo part;
-            if (old != null && old.Size >= needed)
+            if (old != null && old.Size >= needed && !e.Existing!.WholeImage)
             {
                 touchedOld = true;
                 part = DiskService.Reformat(disk, old.Guid, label, DiskService.ClusterFor(old.Size));
@@ -888,7 +995,7 @@ public partial class Applier
     /// </summary>
     /// <summary>Entries written by older versions that still need updating (see UpgradeUbuntuEntries).</summary>
     static List<StickEntry> NeedUpgrade(IEnumerable<StickEntry> entries) =>
-        entries.Where(x => x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows || !x.LoaderHidden).ToList();
+        entries.Where(x => !x.WholeImage && (x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows || !x.LoaderHidden)).ToList();
 
     void UpgradeUbuntuEntries(int disk, string bootRoot, IEnumerable<StickEntry> entries, Action<int, int, StickEntry>? onEntry = null)
     {

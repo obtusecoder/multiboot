@@ -84,6 +84,10 @@ public static class GrubConfig
         return m.Entries.Where(e => string.IsNullOrWhiteSpace(e.Folder)).Sum(e => LinesFor(e).Count) + folders.Count;
     }
 
+    /// <summary>A whole-image entry's own menu file (only plain path characters, so it can't break the menu).</summary>
+    static string MenuPath(StickEntry e) =>
+        System.Text.RegularExpressions.Regex.IsMatch(e.MenuFile, @"^/[A-Za-z0-9_./-]+$") ? e.MenuFile : "/boot/grub/grub.cfg";
+
     /// <summary>Path of the marker file that identifies an entry's partition.</summary>
     public static string MarkerPath(string entryId) => "/.mbusb/" + entryId;
 
@@ -250,6 +254,14 @@ terminal-border: ""0""
     {
         sb.Append($"{ind}menuentry \"  {Escape(line.Title)}\" --id {line.Id} {{\n");
         sb.Append($"{ind}    mb_clear\n");
+        if (line.Entry.WholeImage)
+        {
+            // The whole ISO is on its own partition, unchanged: open its own menu from there (Esc comes back here)
+            sb.Append($"{ind}    search --no-floppy --fs-uuid --set=root {line.Entry.FsUuid}\n");
+            sb.Append($"{ind}    configfile {MenuPath(line.Entry)}\n");
+            sb.Append($"{ind}}}\n");
+            return;
+        }
         sb.Append($"{ind}    search --no-floppy --file --set=root {MarkerPath(line.Entry.Id)}\n");
         if (line.Kernel is CasperBoot k)
         {
@@ -277,7 +289,11 @@ terminal-border: ""0""
 
     /// <summary>Every menu line as a check: (title, entry id, "chain" or "linux", kernel path).</summary>
     static IEnumerable<(string Title, string Id, string Kind, string Kernel)> Checks(StickManifest m) =>
-        m.Entries.SelectMany(LinesFor).Select(l => (l.Title, l.Entry.Id, l.Kernel != null ? "linux" : "chain", l.Kernel?.Kernel ?? ""));
+        m.Entries.SelectMany(LinesFor).Select(l => l.Entry.WholeImage
+            ? (l.Title, l.Entry.Id, "iso", SafeArg(l.Entry.FsUuid) + " " + SafeArg(l.Entry.MenuKernel))
+            : (l.Title, l.Entry.Id, l.Kernel != null ? "linux" : "chain", l.Kernel?.Kernel ?? ""));
+
+    static string SafeArg(string s) => System.Text.RegularExpressions.Regex.IsMatch(s, @"^[A-Za-z0-9_./-]+$") ? s : "-";
 
     // F9: a menu of its own with "Check everything" and one line per ISO line
     static void AppendCheckMenu(StringBuilder sb, StickManifest m, string ind)
@@ -326,6 +342,16 @@ terminal-border: ""0""
         sb.Append("}\n");
         sb.Append("function mb_try {\n");
         sb.Append("    if [ \"$mb_refused\" = \"1\" ]; then echo \"  not checked $1\"; return; fi\n");
+        // A whole-ISO partition is found by its filesystem id, and its menu's first kernel is checked
+        sb.Append("    if [ \"$3\" = \"iso\" ]; then\n");
+        sb.Append("        if search --no-floppy --fs-uuid --set=root $4; then\n");
+        sb.Append("            if [ \"$5\" = \"-\" ]; then echo \"  FOUND       $1 (its kernel isn't known, so it can't be checked)\"\n");
+        sb.Append("            elif linux $5; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");
+        sb.Append("        else\n");
+        sb.Append("            echo \"  NOT FOUND   $1 (its partition is missing from the stick)\"\n");
+        sb.Append("        fi\n");
+        sb.Append("        return\n");
+        sb.Append("    fi\n");
         sb.Append("    if search --no-floppy --file --set=root /.mbusb/$2; then\n");
         sb.Append("        if [ \"$3\" = \"linux\" ]; then\n");
         sb.Append("            if linux $4; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");

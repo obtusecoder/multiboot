@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.7.2",
+    "date": "2026-12-15",
+    "changes": [
+      "Kali Linux (and other Linux ISOs with a file over 4 GB, which FAT32 can't hold) can now be added. The whole ISO is written to its own partition unchanged, read back and checked against the ISO's SHA-256, and the stick's menu opens the ISO's own boot menu (press Esc there to come back). Check stick, Copy stick and Check this PC (F9) handle these too.",
+      "Kali's own kernel isn't signed for Secure Boot, so Secure Boot has to be off on the PC to start it. F9 shows this as REFUSED when it's on."
+    ]
+  },
+  {
     "version": "0.7.1",
     "date": "2026-12-15",
     "changes": [
