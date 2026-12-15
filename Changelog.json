@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.7.0",
+    "date": "2026-12-15",
+    "changes": [
+      "New Windows 11 look: the sections are now rounded cards on a soft grey background, with flat rounded buttons, Windows 11's font (Segoe UI Variable), a slim progress bar, and a coloured bar at the top that says whether this is a new stick (amber, everything will be erased) or an existing one (green).",
+      "Dark mode: the app follows Windows' light or dark app setting (Settings > Personalisation > Colours), including the title bar, lists, scrollbars and every dialog, and switches straight away if you change it while the app is open.",
+      "The main button is blue for Apply changes and red for Erase and build, so a build that erases the drive stands out.",
+      "The ISO list's columns now always fit without a sideways scrollbar, rows are taller and easier to click, and the boot menu preview no longer overlaps its countdown line when there are many entries."
+    ]
+  },
+  {
     "version": "0.6.3",
     "date": "2026-12-15",
     "changes": [

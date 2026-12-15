@@ -72,6 +72,7 @@ public class BootMenuPreview : Control
         TextRenderer.DrawText(g, title, Font, new Rectangle(0, 6, Width, Font.Height), Text1, TextFormatFlags.HorizontalCenter);
         int x = Width / 8, w = Width - 2 * x, y = ListTop;
         int maxRows = Math.Max(1, (Height - ListTop - 2 * Font.Height - 12) / RowHeight);
+        if (rows.Count > maxRows) maxRows = Math.Max(1, maxRows - 1);   // leave a row for "... and N more"
         foreach (var r in rows.Take(maxRows))
         {
             var rect = new Rectangle(x, y, w, RowHeight - 2);
