@@ -204,6 +204,9 @@ public class StickEntry
     public int CasperLevel { get; set; }
     public const int CurrentCasperLevel = 2;
 
+    /// <summary>True once its boot file is stored as EFI\BOOT\MBUSBX64.EFI (hidden from the PC's own boot list).</summary>
+    public bool LoaderHidden { get; set; }
+
     /// <summary>Boot menu folder this entry is in ("" = top level).</summary>
     public string Folder { get; set; } = "";
 

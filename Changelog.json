@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.6.1",
+    "date": "2026-12-15",
+    "changes": [
+      "The PC's own boot list (F11/F12) now shows one USB line for the stick instead of one per ISO partition (\"UEFI: USB, Partition 1 ... 11\"). Each ISO's boot file is stored as EFI\\BOOT\\MBUSBX64.EFI, which PCs don't look for, and the stick's menu starts it by that name. PCs name these lines themselves, so the stick's title can't appear there; the one line left opens the menu with your title.",
+      "Sticks written before 0.6.1 get this the next time you click Update boot menu (or apply any change). Check stick's records are updated to match."
+    ]
+  },
+  {
     "version": "0.6.0",
     "date": "2026-12-15",
     "changes": [

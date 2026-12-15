@@ -12,7 +12,7 @@
     <AssemblyName>MultiBootUSB</AssemblyName>
     <RootNamespace>MultiBootUSB</RootNamespace>
     <!-- To publish a release: raise this and push to main (see .github/workflows/build.yml) -->
-    <Version>0.6.0</Version>
+    <Version>0.6.1</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Lets this Windows app be compiled on Linux/macOS build machines too -->

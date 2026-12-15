@@ -671,7 +671,10 @@ public partial class Applier
                 if (iso.NeedsWimSplit && file.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)) continue;
                 if (iso.NeedsEsdConvert && file.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase)) continue;
                 if (newBootWim != null && file.FullName.Equals(bootWim, StringComparison.OrdinalIgnoreCase)) continue;
-                copier.Copy(file.FullName, Path.Combine(target, Path.GetRelativePath(src, file.FullName)), ct);
+                string rel = Path.GetRelativePath(src, file.FullName);
+                // Stored under another name, so the PC's own boot list shows only the stick's menu
+                if (IsStandardLoader(rel)) rel = GrubConfig.HiddenLoader.Replace('/', Path.DirectorySeparatorChar);
+                copier.Copy(file.FullName, Path.Combine(target, rel), ct);
             }
             foreach (var f in extra.OrderBy(f => Path.GetFileName(f).Length).ThenBy(f => f))
                 copier.Copy(f, Path.Combine(target, "sources", Path.GetFileName(f)), ct);
@@ -737,6 +740,7 @@ public partial class Applier
                 CasperSafe = iso.CasperSafe,
                 CasperChecked = true,
                 CasperLevel = StickEntry.CurrentCasperLevel,
+                LoaderHidden = true,
                 Folder = GrubConfig.CleanName(e.Folder),
             };
         }
@@ -866,14 +870,15 @@ public partial class Applier
     /// </summary>
     void UpgradeUbuntuEntries(int disk, string bootRoot, IEnumerable<StickEntry> entries)
     {
-        foreach (var e in entries.Where(x => x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows).ToList())
+        foreach (var e in entries.Where(x => x.CasperLevel < StickEntry.CurrentCasperLevel && !x.IsWindows || !x.LoaderHidden).ToList())
         {
-            Step($"Checking whether \"{e.MenuName}\" is an Ubuntu-type ISO", show: false);
+            Step($"Updating \"{e.MenuName}\" for this version", show: false);
             try
             {
                 string root = DiskService.EnsureLetter(disk, e.PartitionGuid).Letter + @":\";
+                if (!e.LoaderHidden) HideLoader(e, root, bootRoot);
                 string cfg = Path.Combine(root, Casper.GrubCfg.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(cfg))
+                if (e.CasperLevel < StickEntry.CurrentCasperLevel && !e.IsWindows && File.Exists(cfg))
                 {
                     string text = File.ReadAllText(cfg);
                     e.Casper ??= Casper.Parse(text);
@@ -917,6 +922,33 @@ public partial class Applier
                 try { DiskService.RemoveDriveLetter(disk, e.PartitionGuid); } catch { /* removed for all partitions at the end anyway */ }
             }
         }
+    }
+
+    static bool IsStandardLoader(string relativePath) =>
+        relativePath.Replace('\\', '/').TrimStart('/').Equals(GrubConfig.StandardLoader, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// An ISO written before 0.6.1: renames its EFI\BOOT\BOOTX64.EFI to MBUSBX64.EFI so the PC's own
+    /// boot list stops showing its partition, and updates Check stick's record of it.
+    /// </summary>
+    void HideLoader(StickEntry e, string root, string bootRoot)
+    {
+        string from = Path.Combine(root, GrubConfig.StandardLoader.Replace('/', Path.DirectorySeparatorChar));
+        string to = Path.Combine(root, GrubConfig.HiddenLoader.Replace('/', Path.DirectorySeparatorChar));
+        if (File.Exists(from) && !File.Exists(to))
+        {
+            File.SetAttributes(from, FileAttributes.Normal);
+            File.Move(from, to);
+            DiskService.Flush(new[] { root[..1] });
+            var list = StickStore.LoadHashes(bootRoot, e.Id, root);
+            if (list != null)
+            {
+                int i = list.FindIndex(w => w.Path.Equals(from, StringComparison.OrdinalIgnoreCase));
+                if (i >= 0) { list[i] = list[i] with { Path = to }; StickStore.SaveHashes(bootRoot, e.Id, root, list); }
+            }
+            Say($"\"{e.MenuName}\": its boot file is now hidden from the PC's own boot list (only the stick's menu shows there).");
+        }
+        e.LoaderHidden = true;
     }
 
     PartInfo CreateToolsPartition(int disk, StickPlan plan)

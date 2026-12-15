@@ -134,6 +134,14 @@ happen; ISOs written by 0.4.2 or earlier get it the next time the stick is chang
 menu** is clicked. If Ubuntu already made one, the app asks when the stick is opened whether to
 remove it.
 
+### The PC's own boot list (F11/F12)
+
+PCs list every partition that has the standard boot file `EFI\BOOT\BOOTX64.EFI`, and name those
+lines themselves ("UEFI: USB, Partition 3"), so a stick can't put its title there. To keep that list
+to one line, each ISO's boot file is stored as `EFI\BOOT\MBUSBX64.EFI` instead; only the stick's own
+menu partition has the standard name, and the menu starts each ISO by the new name. Sticks written
+before 0.6.1 get this on **Update boot menu**.
+
 ### In the boot menu: Check this PC (F9)
 
 Press **F9** in the stick's menu on the PC you're about to install on. **Check everything** loads

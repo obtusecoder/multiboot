@@ -16,6 +16,15 @@ public static class GrubConfig
     public const string FreshSuffix = " - fresh (to install)";
 
     public const string SafeSuffix = " - safe graphics";
+
+    /// <summary>
+    /// Each ISO's own boot file is stored under this name instead of the standard EFI\BOOT\BOOTX64.EFI,
+    /// so PCs don't list every ISO partition in their own boot list (F11/F12): only the stick's menu
+    /// shows. The menu starts it by this name (or the standard one on ISOs written before 0.6.1).
+    /// </summary>
+    public const string HiddenLoader = "EFI/BOOT/MBUSBX64.EFI", StandardLoader = "EFI/BOOT/BOOTX64.EFI";
+
+    const string Chain = "if [ -f /" + HiddenLoader + " ]; then chainloader /" + HiddenLoader + "; else chainloader /" + StandardLoader + "; fi";
     public const string CheckId = "mb-checkpc";
 
     /// <summary>True when an entry gets a second "keeps your files" line in the menu.</summary>
@@ -249,7 +258,7 @@ terminal-border: ""0""
             sb.Append($"{ind}    linux {k.Kernel} {line.Args}\n");
             sb.Append($"{ind}    initrd {k.Initrd}\n");
         }
-        else sb.Append($"{ind}    chainloader /EFI/BOOT/BOOTX64.EFI\n");
+        else sb.Append($"{ind}    {Chain}\n");
         sb.Append($"{ind}}}\n");
     }
 
@@ -321,7 +330,9 @@ terminal-border: ""0""
         sb.Append("        if [ \"$3\" = \"linux\" ]; then\n");
         sb.Append("            if linux $4; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");
         sb.Append("        else\n");
-        sb.Append("            if chainloader /EFI/BOOT/BOOTX64.EFI; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");
+        sb.Append("            set mb_loader=/" + StandardLoader + "\n");
+        sb.Append("            if [ -f /" + HiddenLoader + " ]; then set mb_loader=/" + HiddenLoader + "; fi\n");
+        sb.Append("            if chainloader $mb_loader; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");
         sb.Append("        fi\n");
         sb.Append("    else\n");
         sb.Append("        echo \"  NOT FOUND   $1 (its partition is missing from the stick)\"\n");
