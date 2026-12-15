@@ -76,7 +76,7 @@ public class DriverPacksDialog : Form
                                $"(version {DriverPacks.RstVersion}, 12th to 15th Gen; checked against Intel's SHA-512)."));
         root.Controls.Add(wuBox);
         root.Controls.Add(Note("A scheduled task searches Windows Update after start-up (Microsoft matches drivers to the PC's exact hardware) " +
-                               "and removes itself once it has worked. It logs to C:\\Windows\\Setup\\Scripts\\MultiBootUSB-drivers.log."));
+                               "and removes itself once it has worked. It logs to C:\\Windows\\Setup\\Scripts\\BootHop-drivers.log."));
 
         if (hookless.Count > 0)
         {

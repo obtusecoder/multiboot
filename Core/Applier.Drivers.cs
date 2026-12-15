@@ -16,7 +16,7 @@ public partial class Applier
         string? bootRoot = null;
         bool ok = false, autoPlayPaused = false;
         var temps = new List<string>();
-        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say($"BootHop {ToolVersion}");
         Say($"Changing the driver packs on {disk}");
         ToolTrace.Line = line => { lock (logText) logText.Append(line + "\r\n"); };
         try

@@ -86,14 +86,14 @@ public static class DriverPacks
         File.WriteAllText(Path.Combine(root, ScriptName), InstallScript.Replace("\r\n", "\n").Replace("\n", "\r\n"), Encoding.ASCII);
         File.WriteAllText(Path.Combine(root, "mbusb-wu.ps1"), WindowsUpdateScript.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(true));
         string wu = Path.Combine(root, "windows-update.txt");
-        if (store.WindowsUpdate) File.WriteAllText(wu, "Windows Update drivers are on (MultiBoot USB Builder).\r\n");
+        if (store.WindowsUpdate) File.WriteAllText(wu, "Windows Update drivers are on (BootHop).\r\n");
         else if (File.Exists(wu)) File.Delete(wu);
     }
 
     /// <summary>The lines the install script matches against: MAKER|IDKIND|ID|folder.</summary>
     public static string Index(DriverStore store)
     {
-        var sb = new StringBuilder("# MAKER|ID kind|ID|folder - written by MultiBoot USB Builder\r\n");
+        var sb = new StringBuilder("# MAKER|ID kind|ID|folder - written by BootHop\r\n");
         foreach (var p in store.Packs)
             foreach (var id in p.Ids)
                 sb.Append($"{p.Maker.ToUpperInvariant()}|{p.IdKind}|{id}|{p.Folder}\r\n");
@@ -189,12 +189,12 @@ public static class DriverPacks
     public const string InstallScript = """
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-rem Written by MultiBoot USB Builder. Windows Setup runs this from the stick's tools partition
+rem Written by BootHop. Windows Setup runs this from the stick's tools partition
 rem (specialize pass): it installs the driver pack that matches this PC, and if chosen,
 rem schedules a search of Windows Update for any drivers still missing.
 set "ROOT=%~dp0"
 if not exist "%WINDIR%\Setup\Scripts" mkdir "%WINDIR%\Setup\Scripts"
-set "LOG=%WINDIR%\Setup\Scripts\MultiBootUSB-drivers.log"
+set "LOG=%WINDIR%\Setup\Scripts\BootHop-drivers.log"
 call :log "Driver packs found on %ROOT%"
 call :reg SystemManufacturer MAKER
 call :reg SystemProductName PRODUCT
@@ -222,8 +222,8 @@ if defined PACK (
     call :log "No driver pack on the stick matches this PC, so Windows' own drivers are used."
 )
 if exist "%ROOT%windows-update.txt" (
-    copy /y "%ROOT%mbusb-wu.ps1" "%WINDIR%\Setup\Scripts\MultiBootUSB-wu.ps1" >nul
-    schtasks.exe /create /f /ru SYSTEM /rl HIGHEST /sc ONSTART /delay 0001:00 /tn "MultiBootUSB driver updates" /tr "powershell.exe -NoProfile -ExecutionPolicy Bypass -File %WINDIR%\Setup\Scripts\MultiBootUSB-wu.ps1" >> "%LOG%" 2>&1
+    copy /y "%ROOT%mbusb-wu.ps1" "%WINDIR%\Setup\Scripts\BootHop-wu.ps1" >nul
+    schtasks.exe /create /f /ru SYSTEM /rl HIGHEST /sc ONSTART /delay 0001:00 /tn "BootHop driver updates" /tr "powershell.exe -NoProfile -ExecutionPolicy Bypass -File %WINDIR%\Setup\Scripts\BootHop-wu.ps1" >> "%LOG%" 2>&1
     call :log "Windows Update driver search scheduled: it runs after each start-up until it has worked once."
 )
 exit /b 0
@@ -240,9 +240,9 @@ exit /b 0
 
     /// <summary>Runs as a scheduled task after start-up: installs drivers this PC is missing from Windows Update, then removes itself.</summary>
     public const string WindowsUpdateScript = """
-# Written by MultiBoot USB Builder: installs drivers this PC is still missing from Windows Update
+# Written by BootHop: installs drivers this PC is still missing from Windows Update
 # (matched by Microsoft to its exact hardware), then removes its own scheduled task.
-$log = Join-Path $env:WINDIR 'Setup\Scripts\MultiBootUSB-drivers.log'
+$log = Join-Path $env:WINDIR 'Setup\Scripts\BootHop-drivers.log'
 function Write-Log($m) { Add-Content -Path $log -Value ("[{0}] {1}" -f (Get-Date -Format s), $m) }
 try {
     $session = New-Object -ComObject Microsoft.Update.Session
@@ -266,7 +266,7 @@ try {
     } else {
         Write-Log 'No missing drivers on Windows Update.'
     }
-    schtasks.exe /delete /tn 'MultiBootUSB driver updates' /f | Out-Null
+    schtasks.exe /delete /tn 'BootHop driver updates' /f | Out-Null
     Write-Log 'Done; the scheduled search has been removed.'
 } catch {
     Write-Log ("Windows Update search didn't work this time ({0}); it tries again after the next start-up." -f $_.Exception.Message)

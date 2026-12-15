@@ -55,7 +55,7 @@ public class WindowsSetupOptions
     public List<string> DriverFolders { get; set; } = new();
 
     /// <summary>
-    /// Optional: a folder copied into the installed Windows (C:\MultiBootUSB\PostInstall) and a file in it
+    /// Optional: a folder copied into the installed Windows (C:\BootHop\PostInstall) and a file in it
     /// run at the first sign-in (.cmd, .bat, .ps1, .exe or .msi). Needs automatic setup.
     /// </summary>
     public string PostInstallFolder { get; set; } = "";
@@ -63,7 +63,7 @@ public class WindowsSetupOptions
     public bool HasPostInstall => Enabled && PostInstallFolder.Length > 0 && PostInstallRun.Length > 0;
 
     /// <summary>Where the post-install folder ends up on the installed PC.</summary>
-    public const string PostInstallTarget = @"MultiBootUSB\PostInstall";
+    public const string PostInstallTarget = @"BootHop\PostInstall";
 
     /// <summary>
     /// Installs the stick's driver pack for the PC being installed (if the stick has one for it), and
@@ -157,7 +157,7 @@ public static class UnattendBuilder
         System.Xml.Linq.XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
         var doc = string.IsNullOrWhiteSpace(xml)
             ? new System.Xml.Linq.XDocument(new System.Xml.Linq.XDeclaration("1.0", "utf-8", null),
-                new System.Xml.Linq.XComment(" Written by MultiBoot USB Builder: only installs the stick's driver pack; Setup asks everything as normal. "),
+                new System.Xml.Linq.XComment(" Written by BootHop: only installs the stick's driver pack; Setup asks everything as normal. "),
                 new System.Xml.Linq.XElement(ns + "unattend"))
             : System.Xml.Linq.XDocument.Parse(xml);
         var root = doc.Root!;
@@ -190,7 +190,7 @@ public static class UnattendBuilder
         run.Add(new System.Xml.Linq.XElement(ns + "RunSynchronousCommand",
             new System.Xml.Linq.XAttribute(wcm + "action", "add"),
             new System.Xml.Linq.XElement(ns + "Order", order),
-            new System.Xml.Linq.XElement(ns + "Description", "Install the stick's driver pack for this PC (MultiBoot USB Builder)"),
+            new System.Xml.Linq.XElement(ns + "Description", "Install the stick's driver pack for this PC (BootHop)"),
             new System.Xml.Linq.XElement(ns + "Path", DriverPacks.SpecializeCommand)));
         return Text(doc);
     }
@@ -209,7 +209,7 @@ public static class UnattendBuilder
     {
         var sb = new StringBuilder();
         sb.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-        sb.Append("<!-- Written by MultiBoot USB Builder. You still choose the disk, so it's a clean install where you pick. -->\n");
+        sb.Append("<!-- Written by BootHop. You still choose the disk, so it's a clean install where you pick. -->\n");
         sb.Append($"<unattend xmlns=\"{Ns}\">\n");
 
         // ---------------- windowsPE: Setup itself

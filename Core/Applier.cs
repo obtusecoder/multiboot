@@ -69,7 +69,7 @@ public partial class Applier
     {
         string? bootRoot = null;
         bool ok = false, autoPlayPaused = false;
-        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say($"BootHop {ToolVersion}");
         Say($"Updating the boot menu on {disk} (the ISOs are not touched; Ubuntu ISOs from before 0.4.3 get \"nopersistent\" in their own menu)");
         lock (logText) logText.Append($"---- Details\r\nWindows: {Environment.OSVersion.VersionString}\r\nUSB drive: disk {disk.Number}, {disk.Name}\r\n" +
                                       $"Stick written by version {stick.Manifest.ToolVersion}, {stick.Manifest.Entries.Count} ISO(s)\r\n---- Steps\r\n");
@@ -143,7 +143,7 @@ public partial class Applier
         var results = new List<CheckLine>();
         string? bootRoot = null;
         bool ok = false, cancelled = false, autoPlayPaused = false;
-        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say($"BootHop {ToolVersion}");
         Say($"Checking the stick on {disk} (reading everything back)");
         lock (logText) logText.Append($"---- Details\r\nWindows: {Environment.OSVersion.VersionString}\r\nUSB drive: disk {disk.Number}, {disk.Name}\r\n" +
                                       $"Stick written by version {stick.Manifest.ToolVersion}, {stick.Manifest.Entries.Count} ISO(s)\r\n---- Steps\r\n");
@@ -287,7 +287,7 @@ public partial class Applier
         bool autoPlayPaused = false;
         bool ok = false;
         bool cancelled = false;
-        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say($"BootHop {ToolVersion}");
         Say(plan.Fresh ? $"Building a new stick on {plan.Disk} (everything on it is erased)"
                        : $"Changing the stick on {plan.Disk}");
         WriteLogHeader(plan);
@@ -1300,7 +1300,7 @@ if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageInd
     /// <summary>A temporary folder on this PC, after checking there's room for the work.</summary>
     static string MakeTemp(long needBytes)
     {
-        string baseDir = Path.Combine(Path.GetTempPath(), "MultiBootUSB");
+        string baseDir = Path.Combine(Path.GetTempPath(), "BootHop");
         var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(baseDir))!);
         if (drive.AvailableFreeSpace < needBytes)
             throw new InvalidOperationException(
@@ -1487,7 +1487,7 @@ if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageInd
 
     void SaveLog(string? bootRoot, bool ok, bool cancelled, string? kind = null)
     {
-        string name = $"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(kind != null ? "_" + kind : "")}" +
+        string name = $"BootHop_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{(kind != null ? "_" + kind : "")}" +
                       $"{(ok ? "" : cancelled ? "_CANCELLED" : kind == "CHECK" ? "_PROBLEMS" : "_FAILED")}.log";
         string text;
         lock (logText) text = logText.ToString();

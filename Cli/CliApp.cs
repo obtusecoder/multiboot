@@ -5,26 +5,26 @@ namespace MultiBootUSB.Cli;
 /// <summary>Command-line version. Run with --help for the options.</summary>
 public static class CliApp
 {
-    const string Help = @"MultiBoot USB Builder - command line
+    const string Help = @"BootHop - command line
 
-  MultiBootUSB --list
+  BootHop --list
       Show USB drives that can be used.
 
-  MultiBootUSB --disk <n> --show
-      Show what's on a MultiBoot stick, with each entry's number.
+  BootHop --disk <n> --show
+      Show what's on a BootHop stick, with each entry's number.
 
-  MultiBootUSB --disk <n> --check
+  BootHop --disk <n> --check
       Read everything on the stick back and compare it with what was written.
 
-  MultiBootUSB --disk <n> --update-boot
+  BootHop --disk <n> --update-boot
       Rewrite only the stick's boot menu and boot files with this version's.
       No ISO is touched.
 
   New stick (erases the whole drive):
-  MultiBootUSB --disk <n> --new --add <file.iso> [--add <file.iso> ...] [options]
+  BootHop --disk <n> --new --add <file.iso> [--add <file.iso> ...] [options]
 
   Change an existing stick (only what you change is touched):
-  MultiBootUSB --disk <n> [changes] [options]
+  BootHop --disk <n> [changes] [options]
 
   Changes (entry numbers are the ones --show lists):
       --add <file.iso>            add an ISO (uses free space on the stick)
@@ -63,13 +63,13 @@ public static class CliApp
                                   this PC and checked when it's resized.
 
   Other jobs:
-  MultiBootUSB --disk <n> --clone-to <m> [--leave-out 2,5]
+  BootHop --disk <n> --clone-to <m> [--leave-out 2,5]
       Copy the whole stick (ISOs, menu, tools files, saved files) to disk m, erasing it.
-  MultiBootUSB --disk <n> --test-capacity
+  BootHop --disk <n> --test-capacity
       Check the drive really holds its size (fake drives don't). ERASES the drive.
-  MultiBootUSB --disk <n> --report [file.html]
+  BootHop --disk <n> --report [file.html]
       Save a printable page of what's on the stick.
-  MultiBootUSB --disk <n> --check-newer
+  BootHop --disk <n> --check-newer
       List newer releases of the Ubuntu, Mint, Fedora and Debian ISOs on the stick.
 
   --yes        don't ask ""type YES to continue""
@@ -77,7 +77,7 @@ public static class CliApp
   --help       show this help
 
   An ISO's SHA-256 is also read from a checksum file next to it (.sha256, SHA256SUMS,
-  *CHECKSUM). Running MultiBootUSB with no options opens the window instead.
+  *CHECKSUM). Running BootHop with no options opens the window instead.
 ";
 
     record AddOp(string Path)
@@ -228,16 +228,16 @@ public static class CliApp
             var opened = fresh ? null : StickStore.TryOpen(disk.Number);
             if (reportFile != null)
             {
-                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                if (opened == null) return Fail($"{disk} is not a BootHop stick.");
                 string file = reportFile.Length > 0 ? Path.GetFullPath(reportFile)
-                    : Path.Combine(LogFiles.ExeFolder, $"MultiBootUSB_Report_{DateTime.Now:yyyy-MM-dd_HH-mm}.html");
+                    : Path.Combine(LogFiles.ExeFolder, $"BootHop_Report_{DateTime.Now:yyyy-MM-dd_HH-mm}.html");
                 File.WriteAllText(file, StickReport.Html(disk, opened));
                 Console.WriteLine($"Report saved: {file}");
                 return 0;
             }
             if (checkNewer)
             {
-                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                if (opened == null) return Fail($"{disk} is not a BootHop stick.");
                 int found = 0;
                 foreach (var e in opened.Manifest.Entries)
                 {
@@ -251,7 +251,7 @@ public static class CliApp
             }
             if (cloneTo is int target)
             {
-                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                if (opened == null) return Fail($"{disk} is not a BootHop stick.");
                 var to = DiskService.ListUsbDisks().FirstOrDefault(d => d.Number == target)
                          ?? throw new ArgumentException($"Disk {target} is not a USB drive that can be used (see --list).");
                 var skip = leaveOut.Select(n => n >= 1 && n <= opened.Manifest.Entries.Count ? opened.Manifest.Entries[n - 1].Id
@@ -273,12 +273,12 @@ public static class CliApp
             }
             if (show)
             {
-                if (opened == null) return Fail($"{disk} is not a MultiBoot stick.");
+                if (opened == null) return Fail($"{disk} is not a BootHop stick.");
                 PrintStick(opened.Manifest);
                 return 0;
             }
             if (!fresh && opened == null)
-                return Fail($"{disk} is not a MultiBoot stick. Use --new to erase it and build one.");
+                return Fail($"{disk} is not a BootHop stick. Use --new to erase it and build one.");
             if (check)
             {
                 var checker = new Applier();
@@ -596,7 +596,7 @@ public static class CliApp
         {
             bool isStick = false;
             try { isStick = StickStore.TryOpen(d.Number) != null; } catch { /* not readable */ }
-            Console.WriteLine(d + (isStick ? "  [MultiBoot stick]" : ""));
+            Console.WriteLine(d + (isStick ? "  [BootHop stick]" : ""));
         }
         return 0;
     }

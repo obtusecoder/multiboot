@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace MultiBootUSB.Core;
 
-/// <summary>Reading and recognising an existing MultiBoot stick.</summary>
+/// <summary>Reading and recognising an existing BootHop stick.</summary>
 public static class StickStore
 {
     public const string BootLabel = "MBUSB_BOOT";
@@ -47,7 +47,7 @@ public static class StickStore
     }
 
     /// <summary>
-    /// Looks for a MultiBoot stick on this disk. Returns null if the disk isn't one
+    /// Looks for a BootHop stick on this disk. Returns null if the disk isn't one
     /// (blank, or made by something else).
     /// </summary>
     static bool HasManifest(int disk, PartInfo p)
@@ -82,7 +82,7 @@ public static class StickStore
             string path = Path.Combine(boot.Letter + @":\", ManifestPath);
             if (!File.Exists(path)) return null;
             try { m = JsonSerializer.Deserialize<StickManifest>(File.ReadAllText(path), Json); }
-            catch (JsonException) { return null; }   // damaged: treat as not a MultiBoot stick
+            catch (JsonException) { return null; }   // damaged: treat as not a BootHop stick
         }
         finally
         {

@@ -17,6 +17,9 @@ static class Program
         if (args.Length == 1 && args[0] == "--selftest")
             return MultiBootUSB.Cli.SelfTest.Run();
 
+        // Renamed from MultiBoot USB Builder in 0.9.0: bring the saved settings across once
+        MultiBootUSB.Core.RegistryStore.MoveFromOldName();
+
         // Pictures of the window with sample data (used by the build to check the layout)
         if (args.Length == 2 && args[0] == "--ui-screenshot")
             return MainForm.Screenshots(args[1]);
@@ -50,18 +53,18 @@ static class Program
         string? log = null;
         try
         {
-            string text = $"MultiBoot USB Builder {MultiBootUSB.Updates.UpdateService.CurrentVersion}\r\n" +
+            string text = $"BootHop {MultiBootUSB.Updates.UpdateService.CurrentVersion}\r\n" +
                           $"Windows: {Environment.OSVersion.VersionString}\r\n" +
                           $"Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss}\r\n\r\nUnexpected error:\r\n{ex}\r\n" +
                           (ex is MultiBootUSB.Core.StepFailedException sf ? "\r\nWhat Windows reported:\r\n" + sf.Details + "\r\n" : "");
-            log = MultiBootUSB.Core.LogFiles.Save($"MultiBootUSB_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_ERROR.log", text);
+            log = MultiBootUSB.Core.LogFiles.Save($"BootHop_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_ERROR.log", text);
         }
         catch { /* still show the message */ }
         try
         {
             MessageBox.Show($"Something went wrong:\n\n{ex.Message}" +
                             (log != null ? $"\n\nDetails are saved here:\n{log}" : ""),
-                "MultiBoot USB Builder", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                "BootHop", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         catch { /* nothing more we can do */ }
     }

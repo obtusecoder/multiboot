@@ -127,7 +127,7 @@ public static class DriverTest
             DriverPacks.Save(tools, store);
             if (mk == "OTHER") File.WriteAllText(Path.Combine(DriverPacks.StoreRoot(tools), "index.txt"), $"OTHER|SKU|{(sku.Length > 0 ? sku : "NONE")}|Test\\Pack\r\n");
             Directory.CreateDirectory(Path.Combine(DriverPacks.StoreRoot(tools), "Test", "Pack"));
-            string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Setup\Scripts\MultiBootUSB-drivers.log");
+            string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Setup\Scripts\BootHop-drivers.log");
             if (File.Exists(log)) File.Delete(log);
             DriverCatalog.RunTool(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/c \"{Path.Combine(DriverPacks.StoreRoot(tools), DriverPacks.ScriptName)}\"", TimeSpan.FromMinutes(2), ct, checkExit: false);
             string text = File.Exists(log) ? File.ReadAllText(log) : "(no log)";

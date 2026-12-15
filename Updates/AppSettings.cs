@@ -5,7 +5,7 @@ namespace MultiBootUSB.Updates;
 
 /// <summary>
 /// The app's own settings, kept in the Windows registry under
-/// HKEY_CURRENT_USER\Software\MultiBootUSB, so no file sits next to the .exe.
+/// HKEY_CURRENT_USER\Software\BootHop (MultiBootUSB before 0.9.0), so no file sits next to the .exe.
 /// Settings from older versions (MultiBootUSB.settings.json) are moved there and the file removed.
 /// </summary>
 public class AppSettings
@@ -13,7 +13,7 @@ public class AppSettings
     public bool CheckUpdates { get; set; } = true;
     public string? LastVersion { get; set; }
 
-    const string KeyPath = @"Software\MultiBootUSB";
+    const string KeyPath = @"Software\BootHop";
 
     /// <summary>True when settings were already saved before this run (so this isn't a first run).</summary>
     public static bool Existed { get; private set; }

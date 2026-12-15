@@ -101,7 +101,7 @@ public class SetupDialog : Form
         runRow.Controls.Add(new Label { Text = "File to run:", AutoSize = true, Margin = new Padding(3, 7, 3, 0) });
         runRow.Controls.Add(postRun);
         root.Controls.Add(runRow);
-        root.Controls.Add(Note("The whole folder is copied into this installer on the stick; Setup puts it in C:\\MultiBootUSB\\PostInstall on the new PC, " +
+        root.Controls.Add(Note("The whole folder is copied into this installer on the stick; Setup puts it in C:\\BootHop\\PostInstall on the new PC, " +
                                "and the file runs at the first sign-in (.cmd, .bat, .ps1, .exe or .msi). Its output goes to run.log in that folder."));
 
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };

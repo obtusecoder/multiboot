@@ -79,7 +79,7 @@ public partial class MainForm
         f.plan.Entries.First(e => e.Id == "s").MenuName = "Strelec WinPE";
         f.newer = new() { new NewerIso("u", "Ubuntu 26.04", "26.04.1", "26.04.2", "ubuntu-26.04.2-desktop-amd64.iso", "https://example/x.iso", "https://example/") };
         f.RefreshAll(f.plan.Entries.First(e => e.Id == "u"));
-        f.Log("MultiBoot stick with 3 ISO(s).");
+        f.Log("BootHop stick with 3 ISO(s).");
         Shot("1-existing-stick");
 
         // 2. A new Windows ISO selected

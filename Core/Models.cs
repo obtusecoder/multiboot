@@ -178,7 +178,7 @@ public class StickManifest
 
     /// <summary>Title shown at the top of the boot menu.</summary>
     public string MenuTitle { get; set; } = DefaultMenuTitle;
-    public const string DefaultMenuTitle = "MultiBoot USB";
+    public const string DefaultMenuTitle = "BootHop";
     public string? DefaultEntryId { get; set; }
 
     /// <summary>When Check stick last ran on the whole stick, and whether everything matched.</summary>

@@ -20,13 +20,45 @@ public class ResumeItem
 }
 
 /// <summary>
-/// Things kept between runs in the registry (HKEY_CURRENT_USER\Software\MultiBootUSB), never next to
+/// Things kept between runs in the registry (HKEY_CURRENT_USER\Software\BootHop), never next to
 /// the .exe or on the stick: unfinished builds (to continue them) and Windows setup profiles.
 /// No passwords are ever part of either.
 /// </summary>
 public static class RegistryStore
 {
-    const string Root = @"Software\MultiBootUSB";
+    const string Root = @"Software\BootHop";
+    const string OldRoot = @"Software\MultiBootUSB";
+
+    /// <summary>
+    /// The app was called MultiBoot USB Builder before 0.9.0: its settings, profiles and unfinished builds
+    /// are copied to the new name the first time (the old key is left for older copies of the app).
+    /// </summary>
+    public static void MoveFromOldName()
+    {
+        try
+        {
+            using var have = Registry.CurrentUser.OpenSubKey(Root);
+            if (have != null) return;
+            using var old = Registry.CurrentUser.OpenSubKey(OldRoot);
+            if (old == null) return;
+            using var to = Registry.CurrentUser.CreateSubKey(Root);
+            CopyKey(old, to);
+        }
+        catch { /* settings are a convenience */ }
+    }
+
+    static void CopyKey(RegistryKey from, RegistryKey to)
+    {
+        foreach (var name in from.GetValueNames())
+            if (from.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is object v)
+                to.SetValue(name, v, from.GetValueKind(name));
+        foreach (var sub in from.GetSubKeyNames())
+        {
+            using var f = from.OpenSubKey(sub);
+            using var t = to.CreateSubKey(sub);
+            if (f != null) CopyKey(f, t);
+        }
+    }
     static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 
     static Dictionary<string, string> ReadAll(string sub)

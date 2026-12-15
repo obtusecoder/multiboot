@@ -28,7 +28,7 @@ public static class StickReport
     public static string Diagnostics(UsbDisk? disk, StickStore.OpenStick? stick, string? lastLogPath)
     {
         var sb = new StringBuilder();
-        sb.Append($"MultiBoot USB Builder {Applier.ToolVersion}\r\nWindows: {Environment.OSVersion.VersionString}\r\n");
+        sb.Append($"BootHop {Applier.ToolVersion}\r\nWindows: {Environment.OSVersion.VersionString}\r\n");
         if (disk != null)
         {
             sb.Append($"USB drive: {disk}\r\n");
@@ -67,7 +67,7 @@ public static class StickReport
           .Append("@media print{body{margin:0}a{color:inherit;text-decoration:none}}")
           .Append("</style></head><body>");
         sb.Append($"<h1>{H(m.MenuTitle)}</h1>");
-        sb.Append($"<div class=\"muted\">{H(disk.Name)}, {Format.Size(disk.SizeBytes)} &middot; written by MultiBoot USB Builder {H(m.ToolVersion)}, ")
+        sb.Append($"<div class=\"muted\">{H(disk.Name)}, {Format.Size(disk.SizeBytes)} &middot; written by BootHop {H(m.ToolVersion)}, ")
           .Append($"last changed {When(m.UpdatedUtc)} &middot; report made {DateTime.Now:d MMM yyyy HH:mm}</div>");
 
         sb.Append("<h2>Boot menu</h2><table><tr><th>#</th><th>Menu name</th><th>Folder</th><th>ISO file</th><th>Version</th><th>Size</th>")

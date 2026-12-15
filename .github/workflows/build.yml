@@ -1,9 +1,10 @@
 name: Build exe
 
 # Every push to main builds the .exe (so a broken build shows up straight away).
-# If the push has a NEW version number in MultiBootUSB.csproj (<Version>), and there's no
+# If the push has a NEW version number in BootHop.csproj (<Version>), and there's no
 # release for it yet, a release vX.Y.Z is published with:
-#   MultiBootUSB.exe  - the app
+#   BootHop.exe       - the app
+#   MultiBootUSB.exe  - the same file under the old name, so copies from before the rename can update
 #   update.json       - what the app's update check reads (version, size, SHA-256)
 # Release notes come from that version's entry in Changelog.json.
 # So to release: add a Changelog.json entry, raise <Version>, and push. Nothing else.
@@ -35,7 +36,7 @@ jobs:
       - name: Version
         id: v
         run: |
-          ver="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' MultiBootUSB.csproj | head -1)"
+          ver="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' BootHop.csproj | head -1)"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           if gh api "repos/${{ github.repository }}/git/ref/tags/v$ver" >/dev/null 2>&1; then
             echo "Version $ver is already released: just building."
@@ -50,22 +51,22 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Build single-file exe
-        run: dotnet publish MultiBootUSB.csproj -c Release -o out
+        run: dotnet publish BootHop.csproj -c Release -o out
 
       - name: Self-test (shared PowerShell session, copying, read-back)
-        run: ./out/MultiBootUSB.exe --selftest
+        run: ./out/BootHop.exe --selftest
 
       - name: Driver packs (real Dell/HP/Lenovo catalogs, Intel RST, install script)
         continue-on-error: true
         timeout-minutes: 30
-        run: ./out/MultiBootUSB.exe --drivertest
+        run: ./out/BootHop.exe --drivertest
 
       - name: Screenshots of the window (sample data; checks the layout)
         continue-on-error: true
         timeout-minutes: 3
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath out\MultiBootUSB.exe -ArgumentList '--ui-screenshot','shots' -Wait -PassThru
+          $p = Start-Process -FilePath out\BootHop.exe -ArgumentList '--ui-screenshot','shots' -Wait -PassThru
           Write-Output "exit $($p.ExitCode)"
           Get-ChildItem shots\*.png | ForEach-Object {
             Write-Output "SHOT $($_.Name)"
@@ -85,8 +86,11 @@ jobs:
             const e = JSON.parse(fs.readFileSync("Changelog.json", "utf8")).find((x) => x.version === v);
             if (!e) { console.error(`::error::Changelog.json has no entry for ${v}. Add one before raising the version.`); process.exit(1); }
             fs.writeFileSync("release-notes.md", e.changes.map((c) => "- " + c).join("\n") + "\n");
-            const buf = fs.readFileSync("out/MultiBootUSB.exe");
-            const files = [{ name: "MultiBootUSB.exe", size: buf.length, sha256: crypto.createHash("sha256").update(buf).digest("hex") }];
+            const buf = fs.readFileSync("out/BootHop.exe");
+            const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+            // MultiBootUSB.exe: the same file under the old name, for copies from before the rename to update
+            fs.copyFileSync("out/BootHop.exe", "out/MultiBootUSB.exe");
+            const files = [{ name: "BootHop.exe", size: buf.length, sha256 }, { name: "MultiBootUSB.exe", size: buf.length, sha256 }];
             fs.writeFileSync("out/update.json", JSON.stringify({ version: v, files }, null, 2) + "\n");
           '
           cat release-notes.md out/update.json
@@ -96,5 +100,5 @@ jobs:
         env:
           VER: ${{ steps.v.outputs.version }}
         run: |
-          gh release create "v$VER" out/MultiBootUSB.exe out/update.json \
-            --title "MultiBoot USB Builder $VER" --notes-file release-notes.md --target "$GITHUB_SHA" --latest
+          gh release create "v$VER" out/BootHop.exe out/MultiBootUSB.exe out/update.json \
+            --title "BootHop $VER" --notes-file release-notes.md --target "$GITHUB_SHA" --latest

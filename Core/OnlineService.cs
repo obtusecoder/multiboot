@@ -32,7 +32,7 @@ public static class OnlineService
     static HttpClient MakeClient()
     {
         var c = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd($"MultiBootUSB/{Applier.ToolVersion}");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd($"BootHop/{Applier.ToolVersion}");
         return c;
     }
 
@@ -200,7 +200,7 @@ public static class OnlineService
         if (!url.StartsWith("https://", StringComparison.Ordinal)) throw new InvalidOperationException("Only HTTPS downloads are used.");
         string part = destination + ".part";
         using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"MultiBootUSB/{Applier.ToolVersion}");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"BootHop/{Applier.ToolVersion}");
         using var r = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         r.EnsureSuccessStatusCode();
         long total = r.Content.Headers.ContentLength ?? -1;

@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.9.0",
+    "date": "2026-12-15",
+    "changes": [
+      "MultiBoot USB Builder is now called BootHop. The program file is BootHop.exe (an older MultiBootUSB.exe updates itself in place and keeps working under its old name).",
+      "Your settings, Windows setup profiles and unfinished builds are copied to the new name the first time this version runs. Sticks you've already made work as before: nothing on them changes, and their boot menu title stays as you set it. New sticks get \"BootHop\" as the default menu title.",
+      "New log files are named BootHop_<date>.log (older MultiBootUSB_ logs are still listed). Driver pack logs on installed PCs are now C:\\Windows\\Setup\\Scripts\\BootHop-drivers.log, and saved files for new Windows installs go to C:\\BootHop\\PostInstall."
+    ]
+  },
+  {
     "version": "0.8.1",
     "date": "2026-12-15",
     "changes": [

@@ -112,7 +112,7 @@ public partial class MainForm : Form
 
     public MainForm()
     {
-        Text = "MultiBoot USB Builder";
+        Text = "BootHop";
         Font = Theme.Body;
         MinimumSize = new Size(940, 700);
         // A wide rectangle (about 16:10) rather than nearly square, made smaller to fit small screens
@@ -342,7 +342,7 @@ public partial class MainForm : Form
                 return;
             }
             if (busy && MessageBox.Show(this,
-                    "MultiBoot USB Builder is still busy (reading a drive or checking an ISO). Close anyway?",
+                    "BootHop is still busy (reading a drive or checking an ISO). Close anyway?",
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 e.Cancel = true;
         };
@@ -770,7 +770,7 @@ public partial class MainForm : Form
 
     /// <param name="expectStick">
     /// True straight after this app wrote to the drive: Windows can take a few seconds to show the new
-    /// partitions, so reading is retried before deciding it isn't a MultiBoot stick.
+    /// partitions, so reading is retried before deciding it isn't a BootHop stick.
     /// </param>
     async void OpenSelectedDisk(bool expectStick = false)
     {
@@ -799,8 +799,8 @@ public partial class MainForm : Form
             }
             plan = stick != null ? StickPlan.FromStick(disk, stick) : StickPlan.NewStick(disk);
             Log(stick != null
-                ? $"{disk}: MultiBoot stick with {stick.Manifest.Entries.Count} ISO(s)."
-                : $"{disk}: not a MultiBoot stick yet.");
+                ? $"{disk}: BootHop stick with {stick.Manifest.Entries.Count} ISO(s)."
+                : $"{disk}: not a BootHop stick yet.");
             if (stick != null)
             {
                 newer = new();
@@ -1232,7 +1232,7 @@ public partial class MainForm : Form
             }
             else
             {
-                banner.Text = $"MultiBoot stick: {StickReport.Summary(plan.Disk, plan.Opened!)}. Only what you change is written.";
+                banner.Text = $"BootHop stick: {StickReport.Summary(plan.Disk, plan.Opened!)}. Only what you change is written.";
                 banner.Kind = InfoBar.Kinds.Success;
             }
         }
@@ -1497,7 +1497,7 @@ public partial class MainForm : Form
     {
         if (plan is not { Fresh: false, Opened: not null } p) return;
         string html = StickReport.Html(p.Disk, p.Opened);
-        string? path = await Task.Run(() => LogFiles.Save($"MultiBootUSB_Report_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.html", html));
+        string? path = await Task.Run(() => LogFiles.Save($"BootHop_Report_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.html", html));
         if (path == null) { Log("The report couldn't be saved."); return; }
         Log($"Report saved: {path}");
         try { Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true }); } catch { /* no browser */ }
@@ -2013,7 +2013,7 @@ public partial class MainForm : Form
             return;
         }
         if (plan != null && plan.HasChanges && MessageBox.Show(this,
-                "Updating restarts MultiBoot USB Builder, and changes you haven't applied are lost.\n\nUpdate now?",
+                "Updating restarts BootHop, and changes you haven't applied are lost.\n\nUpdate now?",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
 

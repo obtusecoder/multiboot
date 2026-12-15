@@ -32,11 +32,11 @@ public static class DriverCatalog
     public static HttpClient MakeHttp()
     {
         var h = new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
-        h.DefaultRequestHeaders.UserAgent.ParseAdd($"MultiBootUSB/{Applier.ToolVersion} (+https://github.com/obtusecoder/multiboot)");
+        h.DefaultRequestHeaders.UserAgent.ParseAdd($"BootHop/{Applier.ToolVersion} (+https://github.com/obtusecoder/multiboot)");
         return h;
     }
 
-    static string CacheDir => Path.Combine(Path.GetTempPath(), "MultiBootUSB", "catalogs");
+    static string CacheDir => Path.Combine(Path.GetTempPath(), "BootHop", "catalogs");
 
     /// <summary>
     /// All packs from the three catalogs (downloaded once a day, kept in the temp folder).

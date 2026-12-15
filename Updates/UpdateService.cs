@@ -14,18 +14,24 @@ public record UpdateInfo(string Version, string PageUrl, string DownloadUrl, lon
 /// Checks GitHub for a newer release and installs it. Works like TenantHop's updater:
 ///  - reads update.json attached to the latest release (github.com itself, no API limits),
 ///    falling back to GitHub's release API;
-///  - downloads MultiBootUSB.exe, checks its size and SHA-256;
+///  - downloads BootHop.exe, checks its size and SHA-256;
 ///  - swaps it in place of the running .exe and restarts.
 /// Only reads the public release list; nothing about you or your PC is sent.
 /// </summary>
 public static class UpdateService
 {
+    // The repo's old name: GitHub redirects it once it's renamed to boothop, so this works before and after the rename.
     public const string Repo = "obtusecoder/multiboot";
-    const string AssetName = "MultiBootUSB.exe";
+    const string NewRepo = "obtusecoder/boothop";
+    const string AssetName = "BootHop.exe";
     const string ManifestUrl = $"https://github.com/{Repo}/releases/latest/download/update.json";
     const string LatestApi = $"https://api.github.com/repos/{Repo}/releases/latest";
     public const string ReleasesPage = $"https://github.com/{Repo}/releases/";
     const string DownloadPrefix = $"https://github.com/{Repo}/releases/download/";
+    const string NewDownloadPrefix = $"https://github.com/{NewRepo}/releases/download/";
+
+    /// <summary>Only downloads from this app's own releases, under its old or new repo name.</summary>
+    static bool OwnDownload(string url) => url.StartsWith(DownloadPrefix) || url.StartsWith(NewDownloadPrefix);
     const long MaxDownload = 500L * 1024 * 1024;
 
     static readonly HttpClient Http = MakeClient();
@@ -33,7 +39,7 @@ public static class UpdateService
     static HttpClient MakeClient()
     {
         var c = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        c.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("MultiBootUSB", CurrentVersion));
+        c.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("BootHop", CurrentVersion));
         c.DefaultRequestHeaders.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
         return c;
     }
@@ -139,7 +145,7 @@ public static class UpdateService
         {
             if (a.GetProperty("name").GetString() != AssetName) continue;
             string url = a.GetProperty("browser_download_url").GetString() ?? "";
-            if (!url.StartsWith(DownloadPrefix)) break;
+            if (!OwnDownload(url)) break;
             string? sha = null;
             if (a.TryGetProperty("digest", out var d) && d.GetString() is string dg &&
                 Regex.Match(dg, "^sha256:([0-9a-fA-F]{64})$") is { Success: true } m)
@@ -161,8 +167,8 @@ public static class UpdateService
     /// </summary>
     public static async Task InstallAsync(UpdateInfo u, IProgress<int>? progress = null)
     {
-        if (string.IsNullOrEmpty(u.DownloadUrl) || !u.DownloadUrl.StartsWith(DownloadPrefix))
-            throw new InvalidOperationException("This release has no MultiBootUSB.exe to download.");
+        if (string.IsNullOrEmpty(u.DownloadUrl) || !OwnDownload(u.DownloadUrl))
+            throw new InvalidOperationException("This release has no BootHop.exe to download.");
         if (u.Size <= 0 || u.Size > MaxDownload)
             throw new InvalidOperationException("The update's size looks wrong, so it wasn't downloaded.");
 
@@ -216,7 +222,7 @@ public static class UpdateService
         {
             TryDelete(part);
             throw new InvalidOperationException(
-                $"Can't replace MultiBootUSB.exe in {Path.GetDirectoryName(exe)} ({ex.Message}). " +
+                $"Can't replace the program file in {Path.GetDirectoryName(exe)} ({ex.Message}). " +
                 "Move the .exe to a folder you can write to, such as Documents, and try again.");
         }
         try

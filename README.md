@@ -1,4 +1,6 @@
-# MultiBoot USB Builder
+# BootHop
+
+(Called BootHop before 0.9.0.)
 
 Puts several ISOs on one USB stick, each on its own partition, with a boot menu to pick one.
 UEFI only. Secure Boot can stay switched on: every step of the boot is signed.
@@ -8,10 +10,10 @@ ISOs you change are written; everything else on the stick is left alone.
 
 ## Using it
 
-Run `MultiBootUSB.exe` (it asks for admin rights) and pick the USB drive.
+Run `BootHop.exe` (it asks for admin rights) and pick the USB drive.
 
-- **Blank drive (or not a MultiBoot stick):** add ISOs and click **Build USB**. The whole drive is erased.
-- **Existing MultiBoot stick:** its ISOs are listed. Change what you need and click **Apply changes**.
+- **Blank drive (or not a BootHop stick):** add ISOs and click **Build USB**. The whole drive is erased.
+- **Existing BootHop stick:** its ISOs are listed. Change what you need and click **Apply changes**.
   **Erase and start again** builds a new stick instead.
   **Update boot menu** rewrites only the stick's boot partition (boot files, menu and its look) with
   the current version's, without touching any ISO: the quick way to give an existing stick fixes to
@@ -84,7 +86,7 @@ same ISO to enable checking it.
 ### The window
 
 - The **banner** under the drive picker says whether the drive is a **new stick** (amber: everything
-  on it is erased when you build) or an **existing MultiBoot stick** (green: only your changes are
+  on it is erased when you build) or an **existing BootHop stick** (green: only your changes are
   written). The main button matches: **Erase and build** or **Apply N changes**.
 - **ISOs in the boot menu**: the list, in menu order. Drag ISO files onto the window to add them,
   drag rows to reorder. **Selected ISO** shows only the options that apply to it.
@@ -182,7 +184,7 @@ choices (kept in the registry, not on the stick).
 In **Windows setup...**, **Save as profile...** keeps a set of choices by name (e.g. per client) in the
 registry on this PC; pick it for the next installer. **After Windows installs, run your own files**
 copies a folder into that installer (`sources\$OEM$\$1`, which Setup copies to
-`C:\MultiBootUSB\PostInstall`) and runs the chosen file at the first sign-in; output goes to `run.log`.
+`C:\BootHop\PostInstall`) and runs the chosen file at the first sign-in; output goes to `run.log`.
 
 ### Report and diagnostics
 
@@ -191,29 +193,29 @@ copies versions, the drive's layout, the stick's contents and the last log to th
 
 ### Logs
 
-Each build or change saves a log in the same folder as `MultiBootUSB.exe`
-(`MultiBootUSB_<date>_<time>.log`, or `..._FAILED.log`), and a copy on the stick in `mbusb\logs`
+Each build or change saves a log in the same folder as `BootHop.exe`
+(`BootHop_<date>_<time>.log`, or `..._FAILED.log`), and a copy on the stick in `mbusb\logs`
 on the **MBUSB_BOOT** partition. When something fails, the log names the step that failed, the
 reason, and exactly what Windows reported (the command that ran, its exit code and full output).
 
 ### Command line
 
-**Open command line** in the window, or run from an admin prompt (`MultiBootUSB --help` for everything):
+**Open command line** in the window, or run from an admin prompt (`BootHop --help` for everything):
 
 ```
-MultiBootUSB --list
-MultiBootUSB --disk 2 --new --add C:\ISOs\Win11.iso --add C:\ISOs\ubuntu.iso --timeout 10
-MultiBootUSB --disk 2 --show
-MultiBootUSB --disk 2 --add C:\ISOs\Fedora.iso --sha256 <hash> --name "Fedora 41"
-MultiBootUSB --disk 2 --replace 3 C:\ISOs\ubuntu-26.04.iso --remove 2
-MultiBootUSB --disk 2 --tools 16        (tools partition of 16 GB; also none or max)
-MultiBootUSB --disk 2 --add C:\ISOs\ubuntu.iso --persist 16   (Ubuntu that keeps 16 GB of files)
-MultiBootUSB --disk 2 --persist-entry 3 none --remove-other
-MultiBootUSB --disk 2 --add C:\ISOs\Win11.iso --folder "Windows"
-MultiBootUSB --disk 2 --clone-to 3 --leave-out 4
-MultiBootUSB --disk 3 --test-capacity
-MultiBootUSB --disk 2 --report
-MultiBootUSB --disk 2 --check-newer
+BootHop --list
+BootHop --disk 2 --new --add C:\ISOs\Win11.iso --add C:\ISOs\ubuntu.iso --timeout 10
+BootHop --disk 2 --show
+BootHop --disk 2 --add C:\ISOs\Fedora.iso --sha256 <hash> --name "Fedora 41"
+BootHop --disk 2 --replace 3 C:\ISOs\ubuntu-26.04.iso --remove 2
+BootHop --disk 2 --tools 16        (tools partition of 16 GB; also none or max)
+BootHop --disk 2 --add C:\ISOs\ubuntu.iso --persist 16   (Ubuntu that keeps 16 GB of files)
+BootHop --disk 2 --persist-entry 3 none --remove-other
+BootHop --disk 2 --add C:\ISOs\Win11.iso --folder "Windows"
+BootHop --disk 2 --clone-to 3 --leave-out 4
+BootHop --disk 3 --test-capacity
+BootHop --disk 2 --report
+BootHop --disk 2 --check-newer
 ```
 
 ### Updates
@@ -222,7 +224,7 @@ The app checks this repository's releases (5 seconds after opening, then every 6
 **Version X is available: Update now** at the bottom of the window. Updating downloads the new .exe,
 checks its size and SHA-256, swaps it in place of the old one and restarts. **Help** has
 "Check for updates now", the automatic check on/off switch, and What's new.
-Settings are kept in the registry under `HKEY_CURRENT_USER\Software\MultiBootUSB`, so nothing but
+Settings are kept in the registry under `HKEY_CURRENT_USER\Software\BootHop` (copied from `MultiBootUSB` the first time 0.9.0 or later runs), so nothing but
 the .exe (and its logs) sits in its folder.
 
 ## How the stick is laid out
@@ -259,10 +261,10 @@ Every push to `main` builds the .exe with GitHub Actions. To publish a release (
 updater picks up):
 
 1. Add an entry for the new version at the top of `Changelog.json`.
-2. Raise `<Version>` in `MultiBootUSB.csproj`.
+2. Raise `<Version>` in `BootHop.csproj`.
 3. Push to `main`.
 
-The workflow publishes `vX.Y.Z` with `MultiBootUSB.exe` and `update.json` (version, size, SHA-256).
+The workflow publishes `vX.Y.Z` with `BootHop.exe` and `update.json` (version, size, SHA-256).
 
 ## Building it yourself
 
@@ -273,7 +275,7 @@ winget install Microsoft.DotNet.SDK.8
 dotnet publish -c Release -o out
 ```
 
-The result is a single self-contained `out\MultiBootUSB.exe`; the target PC needs nothing installed.
+The result is a single self-contained `out\BootHop.exe`; the target PC needs nothing installed.
 
 ## Limits
 

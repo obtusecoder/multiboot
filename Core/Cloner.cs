@@ -32,7 +32,7 @@ public partial class Applier
     {
         bool ok = false, cancelled = false, autoPlayPaused = false;
         string? bootRoot = null;
-        Say($"MultiBoot USB Builder {ToolVersion}");
+        Say($"BootHop {ToolVersion}");
         Say($"Copying the stick on {source} to {target} (everything on {target} is erased)");
         lock (logText) logText.Append($"---- Details\r\nWindows: {Environment.OSVersion.VersionString}\r\nFrom: disk {source.Number}, {source.Name}\r\n" +
                                       $"To: disk {target.Number}, {target.Name}, {target.SizeBytes:N0} bytes\r\n" +

@@ -113,7 +113,7 @@ public static class GrubConfig
         int rows = Math.Max(MinRows, Rows(m));
         // Up to 12 ISOs fit on any screen; beyond that the list takes the middle of the screen
         string height = rows <= 12 ? (rows * (ItemHeight + ItemSpacing) + 4).ToString() : "58%";
-        return $@"# Boot menu look, written by MultiBoot USB Builder
+        return $@"# Boot menu look, written by BootHop
 title-text: """"
 desktop-color: ""#14171d""
 # While an entry starts (and for 'c' / 'e'), GRUB's text area covers the whole screen,
@@ -187,7 +187,7 @@ terminal-border: ""0""
     public static string Make(StickManifest m)
     {
         var sb = new StringBuilder();
-        sb.Append("# Boot menu written by MultiBoot USB Builder. Changes here are replaced\n");
+        sb.Append("# Boot menu written by BootHop. Changes here are replaced\n");
         sb.Append("# the next time the stick is built or edited.\n\n");
 
         // Graphics mode with a centred menu. The PC's own text mode isn't used: on some PCs it
