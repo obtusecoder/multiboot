@@ -114,8 +114,9 @@ public static class DriverPacks
     /// </summary>
     public static void Extract(string maker, string file, string dir, CancellationToken ct)
     {
-        // HP's unpacker wants to make the folder itself
-        if (maker != "HP") Directory.CreateDirectory(dir);
+        // HP's and Lenovo's unpackers make the folder themselves (Lenovo's stops if it already exists)
+        if (maker is "HP" or "Lenovo") { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        else Directory.CreateDirectory(dir);
         var limit = TimeSpan.FromMinutes(45);
         if (file.EndsWith(".cab", StringComparison.OrdinalIgnoreCase))
             DriverCatalog.RunTool(Path.Combine(Environment.SystemDirectory, "expand.exe"), $"\"{file}\" -F:* \"{dir}\"", limit, ct);
@@ -125,7 +126,7 @@ public static class DriverPacks
         {
             case "Dell": DriverCatalog.RunTool(file, $"/s /e=\"{dir}\"", limit, ct, checkExit: false); break;
             case "HP": DriverCatalog.RunTool(file, $"/s /e /f \"{dir}\"", limit, ct, checkExit: false); break;
-            case "Lenovo": DriverCatalog.RunTool(file, $"/VERYSILENT /SUPPRESSMSGBOXES /DIR=\"{dir}\" /EXTRACT=\"YES\"", limit, ct, checkExit: false); break;
+            case "Lenovo": DriverCatalog.RunTool(file, $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=\"{dir}\"", limit, ct, checkExit: false); break;
             case "Intel": DriverCatalog.RunTool(file, $"-extractdrivers \"{dir}\"", limit, ct, checkExit: false); break;
             default: throw new InvalidOperationException($"Don't know how to unpack {Path.GetFileName(file)}.");
         }

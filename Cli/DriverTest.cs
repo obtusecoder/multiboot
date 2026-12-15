@@ -61,7 +61,9 @@ public static class DriverTest
         using (var http = DriverCatalog.MakeHttp())
             foreach (var maker in new[] { "HP", "Dell", "Lenovo" })
             {
-                var pick = all.Where(p => p.Maker == maker && p.Os == "Windows 11").OrderBy(p => p.Size > 0 ? p.Size : long.MaxValue).FirstOrDefault();
+                // A current pack (the kind people will add): the newest Windows 11 one under 1.5 GB, or Lenovo's newest
+                var pick = all.Where(p => p.Maker == maker && p.Os == "Windows 11" && (p.Size == 0 || p.Size < 1536L << 20))
+                              .OrderByDescending(p => DateTime.TryParse(p.Released, out var d) ? d : DateTime.MinValue).ThenBy(p => p.Size).FirstOrDefault();
                 if (pick == null) { Check(false, $"{maker}: no Windows 11 pack to try"); continue; }
                 try
                 {
@@ -101,24 +103,6 @@ public static class DriverTest
                         using (var fs = File.OpenRead(f2)) { fs.Seek(Math.Max(0, new FileInfo(f2).Length - 4096), SeekOrigin.Begin); fs.Read(head, 0, head.Length); }
                         Console.WriteLine("     ends with: " + System.Text.Encoding.ASCII.GetString(head.Where(b => b >= 32 && b < 127).ToArray()).Replace("  ", " ")[^Math.Min(200, head.Count(b => b >= 32 && b < 127))..]);
                     }
-                    string innoLog = Path.Combine(dir, "inno.log");
-                    if (File.Exists(f2))
-                        foreach (var (args, shell) in maker == "HP"
-                                     ? new[] { ("-pdf -f\"{0}\" -s", false), ("/s /e /f \"{0}\"", false) }
-                                     : new[] { ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=\"{0}\" /LOG=\"" + innoLog + "\"", false) })
-                        {
-                            string t = Path.Combine(dir, maker + "-try" + Guid.NewGuid().ToString("N")[..6]);
-                            if (maker != "HP") Directory.CreateDirectory(t);
-                            var sw2 = System.Diagnostics.Stopwatch.StartNew();
-                            try
-                            {
-                                var (code, outp) = DriverCatalog.RunTool(f2, string.Format(args, t), TimeSpan.FromMinutes(6), ct, checkExit: false, shell: shell);
-                                int n = Directory.Exists(t) ? Directory.EnumerateFiles(t, "*.inf", SearchOption.AllDirectories).Count() : -1;
-                                Console.WriteLine($"     try [{string.Format(args, "DIR")}] shell={shell}: exit {code}, {sw2.Elapsed.TotalSeconds:0} s, {n} inf {outp.Trim()}");
-                            }
-                            catch (Exception ex2) { Console.WriteLine($"     try [{args}] shell={shell}: {ex2.Message}"); }
-                        }
-                    if (File.Exists(innoLog)) Console.WriteLine("     Inno log:\n" + string.Join("\n", File.ReadAllLines(innoLog).Take(60).Select(l => "       " + l)));
                     if (File.Exists(f2))
                     {
                         var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(f2);
