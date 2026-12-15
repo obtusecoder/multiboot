@@ -13,7 +13,8 @@ public class NewerDialog : Form
     public NewerDialog(List<NewerIso> items)
     {
         Text = "Newer ISOs";
-        Font = SystemFonts.MessageBoxFont!;
+        Font = Theme.Body;
+        Load += (_, _) => Theme.ApplyWindow(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
@@ -46,6 +47,7 @@ public class NewerDialog : Form
         layout.Controls.Add(buttons);
         Controls.Add(layout);
         CancelButton = close;
+        Theme.SetKind(replace, "accent");
 
         void Sync() => replace.Enabled = page.Enabled = Chosen != null;
         list.SelectedIndexChanged += (_, _) => Sync();

@@ -13,7 +13,7 @@ public static class TextPrompt
             MinimizeBox = false,
             MaximizeBox = false,
             ShowInTaskbar = false,
-            Font = SystemFonts.MessageBoxFont!,
+            Font = Theme.Body,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(12),
@@ -28,6 +28,7 @@ public static class TextPrompt
         layout.Controls.AddRange(new Control[] { label, box, buttons });
         form.Controls.Add(layout);
         form.AcceptButton = ok;
+        Theme.ApplyWindow(form);
         form.CancelButton = cancel;
         return form.ShowDialog(owner) == DialogResult.OK ? box.Text : null;
     }

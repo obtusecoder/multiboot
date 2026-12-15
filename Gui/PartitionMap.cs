@@ -27,6 +27,10 @@ public class PartitionMap : Control
         if (i >= 0 && Clickable(laid[i].Block)) BlockClicked?.Invoke(laid[i].Block);
     }
 
+    static Color ColorOf(string kind) =>
+        kind == "free" ? (Theme.Dark ? Color.FromArgb(58, 58, 58) : Color.FromArgb(229, 229, 229))
+        : Colors.TryGetValue(kind, out var c) ? c : Color.Gray;
+
     static readonly Dictionary<string, Color> Colors = new()
     {
         ["boot"] = Color.FromArgb(96, 104, 120),
@@ -80,25 +84,25 @@ public class PartitionMap : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? SystemColors.Control);
+        g.Clear(Parent?.BackColor ?? Theme.Bg);
         var laid = Arrange();
         if (laid.Count == 0)
         {
-            TextRenderer.DrawText(g, "Pick a USB drive to see its layout.", Font, new Point(2, 8), SystemColors.GrayText);
+            TextRenderer.DrawText(g, "Pick a USB drive to see its layout.", Font, new Point(2, 8), Theme.TextDim);
             return;
         }
         for (int i = 0; i < laid.Count; i++)
         {
             var (b, r) = laid[i];
-            using var brush = new SolidBrush(Colors.TryGetValue(b.Kind, out var c) ? c : Color.Gray);
+            using var brush = new SolidBrush(ColorOf(b.Kind));
             g.FillRectangle(brush, r);
-            using var pen = new Pen(i == hover ? Color.Black : Color.White, i == hover ? 2 : 1);
+            using var pen = new Pen(i == hover ? Theme.Text : Parent?.BackColor ?? Theme.Bg, i == hover ? 2 : 1);
             g.DrawRectangle(pen, r.X, r.Y, r.Width - 1, r.Height - 1);
             string text = b.Kind == "free" ? $"Free {Format.Size(b.Size)}" : $"{b.Name} {Format.Size(b.Size)}";
             var size = TextRenderer.MeasureText(text, Font);
             if (size.Width + 6 <= r.Width)
                 TextRenderer.DrawText(g, text, Font, new Rectangle(r.X, r.Y, r.Width, r.Height),
-                    b.Kind == "free" || b.Kind == "tools" ? Color.Black : Color.White,
+                    b.Kind == "tools" ? Color.Black : b.Kind == "free" ? Theme.Text : Color.White,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
 
@@ -106,10 +110,10 @@ public class PartitionMap : Control
         int kx = 2, ky = 38;
         foreach (var (kind, label) in new[] { ("boot", "Boot menu"), ("iso", "On stick"), ("new", "Being written"), ("persist", "Ubuntu saved files"), ("tools", "Tools"), ("free", "Free") })
         {
-            using var brush = new SolidBrush(Colors[kind]);
+            using var brush = new SolidBrush(ColorOf(kind));
             g.FillRectangle(brush, kx, ky + 4, 12, 12);
             g.DrawRectangle(Pens.Gray, kx, ky + 4, 12, 12);
-            TextRenderer.DrawText(g, label, Font, new Point(kx + 16, ky + 2), SystemColors.ControlText);
+            TextRenderer.DrawText(g, label, Font, new Point(kx + 16, ky + 2), Theme.Text);
             kx += 16 + TextRenderer.MeasureText(label, Font).Width + 14;
         }
     }

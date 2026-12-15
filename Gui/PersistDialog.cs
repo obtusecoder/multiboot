@@ -14,7 +14,7 @@ public class PersistDialog : Form
     readonly CheckBox useBox = new() { AutoSize = true };
     readonly TrackBar slider = new() { Dock = DockStyle.Top, TickStyle = TickStyle.None, Height = 34, Width = 650 };
     readonly NumericUpDown sizeBox = new() { DecimalPlaces = 1, Increment = 0.5m, Width = 80 };
-    readonly Label rangeLabel = new() { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 7, 0, 0) };
+    readonly Label rangeLabel = new() { AutoSize = true, ForeColor = Theme.TextDim, Margin = new Padding(8, 7, 0, 0) };
     readonly PartitionMap after = new() { Width = 650 };
     readonly Label guide = new() { AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(3, 8, 3, 3) };
     readonly Button ok = new() { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true };
@@ -28,7 +28,8 @@ public class PersistDialog : Form
         original = plan.Entries.ToDictionary(e => e, e => e.PersistBytes);
         string name = GrubConfig.CleanName(entry.MenuName);
         Text = "Saved files: " + name;
-        Font = SystemFonts.MessageBoxFont!;
+        Font = Theme.Body;
+        Load += (_, _) => Theme.ApplyWindow(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
@@ -58,7 +59,7 @@ public class PersistDialog : Form
         sizeRow.Controls.Add(rangeLabel);
         layout.Controls.Add(sizeRow);
         layout.Controls.Add(slider);
-        layout.Controls.Add(new Label { Text = plan.Fresh ? "The stick after Build USB:" : "After Apply changes:", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 8, 3, 0) });
+        layout.Controls.Add(new Label { Text = plan.Fresh ? "The stick after Build USB:" : "After Apply changes:", AutoSize = true, Font = Theme.Strong, Margin = new Padding(3, 8, 3, 0) });
         layout.Controls.Add(after);
         layout.Controls.Add(guide);
 
@@ -157,7 +158,7 @@ public class PersistDialog : Form
             lines.Add("⚠ The stick has a partition Ubuntu made by itself. It has to be removed first: open the stick again and say Yes when asked.");
 
         guide.Text = string.Join("\n\n", lines);
-        guide.ForeColor = sp.Errors.Count > 0 ? Color.Firebrick : SystemColors.ControlText;
+        guide.ForeColor = sp.Errors.Count > 0 ? Theme.Danger : Theme.Text;
         ok.Enabled = !sp.Errors.Any(e => e.Contains("saved files", StringComparison.OrdinalIgnoreCase));
     }
 }

@@ -50,6 +50,8 @@ public partial class MainForm
     public static int Screenshots(string folder)
     {
         Demo = true;
+        Theme.Force = false;   // light first, dark at the end
+        Theme.Reload();
         Directory.CreateDirectory(folder);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
@@ -101,6 +103,16 @@ public partial class MainForm
         f.progress.Value = 42;
         f.ShowStatus(new ProgressInfo("Copying 1 of 2: Win11_26H2_EnglishInternational_x64.iso", @"sources\install.swm", true, 3 * GB, 7 * GB, 3 * GB, 7 * GB));
         Shot("4-building");
+
+        // 5 and 6. The same in dark mode
+        Theme.Force = true;
+        Theme.Reload();
+        Shot("5-dark-building");
+        f.ShowLog(false);
+        f.progressCard.Visible = false;
+        f.plan = DemoStick(disk);
+        f.RefreshAll(f.plan.Entries.First(e => e.Id == "u"));
+        Shot("6-dark-existing-stick");
         f.Close();
         return 0;
     }

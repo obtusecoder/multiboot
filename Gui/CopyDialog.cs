@@ -25,7 +25,8 @@ public class CopyDialog : Form
     {
         this.stick = stick;
         Text = "Copy to another stick";
-        Font = SystemFonts.MessageBoxFont!;
+        Font = Theme.Body;
+        Load += (_, _) => Theme.ApplyWindow(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
@@ -83,7 +84,7 @@ public class CopyDialog : Form
         sizeLabel.Text = fits
             ? $"The copy needs {Format.Size(need)}; {t.Name} holds {Format.Size(t.SizeBytes)}, so {Format.Size(t.SizeBytes - need)} is left free."
             : $"⚠ The copy needs {Format.Size(need)} but {t.Name} holds {Format.Size(t.SizeBytes)}. Untick ISOs to leave out until it fits.";
-        sizeLabel.ForeColor = fits ? SystemColors.ControlText : Color.Firebrick;
+        sizeLabel.ForeColor = fits ? Theme.Text : Theme.Danger;
         ok.Enabled = fits;
     }
 }

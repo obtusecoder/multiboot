@@ -15,8 +15,7 @@ public partial class MainForm : Form
     int newerCheckFor = -1;   // disk number the newer-ISO check ran for
 
     // --- banner: new stick (amber) or existing stick (green)
-    readonly Label banner = new() { Dock = DockStyle.Fill, AutoSize = false, Height = 40, Padding = new Padding(10, 0, 10, 0),
-                                    TextAlign = ContentAlignment.MiddleLeft, Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 10f, FontStyle.Bold) };
+    readonly InfoBar banner = new() { Dock = DockStyle.Fill };
 
     // --- toolbar (whole-stick actions)
     readonly ToolStrip toolbar = new() { GripStyle = ToolStripGripStyle.Hidden, ImageScalingSize = new Size(22, 22), Padding = new Padding(6, 2, 6, 2) };
@@ -30,8 +29,8 @@ public partial class MainForm : Form
     };
     readonly Label emptyLabel = new()
     {
-        Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = SystemColors.GrayText, AllowDrop = true,
-        Text = "Drag ISO files here, or click Add ISO.", BackColor = SystemColors.Window,
+        Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.TextDim, AllowDrop = true,
+        Text = "Drag ISO files here, or click Add ISO.",
     };
     readonly Button addButton = new() { Text = "Add ISO...", AutoSize = true };
     readonly Button removeButton = new() { Text = "Remove", AutoSize = true };
@@ -63,14 +62,14 @@ public partial class MainForm : Form
     readonly PartitionMap map = new();
 
     // --- run
-    readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold), MinimumSize = new Size(150, 34) };
+    readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = Theme.Strong, MinimumSize = new Size(160, 36) };
     readonly Button logButton = new() { Text = "Show details ▾", AutoSize = true };
-    readonly ProgressBar progress = new() { Dock = DockStyle.Top, Height = 16 };
+    readonly FlatProgress progress = new() { Dock = DockStyle.Top, Height = 10 };
     readonly Panel progressCard = new() { Dock = DockStyle.Fill, Visible = false };
 
     // Status under the progress bar: what it's doing, then amounts, speed and time
     readonly Label activityLabel = new() { Dock = DockStyle.Top, AutoEllipsis = true, Height = 20, Padding = new Padding(0, 3, 0, 0) };
-    readonly Label statsLabel = new() { Dock = DockStyle.Top, AutoEllipsis = true, Height = 18, ForeColor = SystemColors.GrayText };
+    readonly Label statsLabel = new() { Dock = DockStyle.Top, AutoEllipsis = true, Height = 18, ForeColor = Theme.TextDim };
     readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 1000 };
     readonly SpeedMeter speed = new();
     readonly Stopwatch buildClock = new();
@@ -79,7 +78,7 @@ public partial class MainForm : Form
     readonly TextBox logBox = new()
     {
         Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
-        Font = new Font(FontFamily.GenericMonospace, 9f), BackColor = SystemColors.Window,
+        Font = new Font("Consolas", 9f),
     };
     TableLayoutPanel root = null!;
     int logRow, topRow;
@@ -114,7 +113,7 @@ public partial class MainForm : Form
     public MainForm()
     {
         Text = "MultiBoot USB Builder";
-        Font = SystemFonts.MessageBoxFont!;
+        Font = Theme.Body;
         MinimumSize = new Size(940, 700);
         Size = new Size(1180, 860);
         StartPosition = FormStartPosition.CenterScreen;
@@ -144,11 +143,12 @@ public partial class MainForm : Form
         // ---- toolbar: things done to the whole stick
         ToolStripButton Tool(string text, string glyph, string tip, Action click)
         {
-            var b = new ToolStripButton(text, Icons.Make(glyph, 22, Color.FromArgb(40, 70, 140)))
+            var b = new ToolStripButton(text, Icons.Make(glyph, 22, Theme.Accent))
             {
                 TextImageRelation = TextImageRelation.ImageAboveText, ToolTipText = tip, AutoSize = true, Padding = new Padding(4, 0, 4, 0),
             };
             b.Click += (_, _) => click();
+            b.Tag = glyph;
             toolbar.Items.Add(b);
             return b;
         }
@@ -165,7 +165,8 @@ public partial class MainForm : Form
         tbCli = Tool("Command line", Icons.Command, "Opens a command prompt for the command-line version.", OpenCommandLine);
 
         // ---- layout
-        root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 4), ColumnCount = 1 };
+        toolbar.Renderer = menu.Renderer = status.Renderer = new Theme.Renderer();
+        root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12, 6, 12, 6), ColumnCount = 1 };
         void Row(Control c, SizeType t = SizeType.AutoSize, float h = 0)
         {
             root.RowStyles.Add(new RowStyle(t, h));
@@ -181,7 +182,7 @@ public partial class MainForm : Form
         diskRow.Controls.Add(refreshButton, 2, 0);
         tips.SetToolTip(refreshButton, "Look for USB drives again (F5). Plugging one in or out is noticed by itself.");
         Row(diskRow);
-        var bannerHolder = new Panel { Dock = DockStyle.Top, Height = 40, Margin = new Padding(3, 4, 3, 6) };
+        var bannerHolder = new Panel { Dock = DockStyle.Top, Height = 44, Margin = new Padding(4, 8, 4, 4) };
         bannerHolder.Controls.Add(banner);
         Row(bannerHolder);
 
@@ -189,7 +190,7 @@ public partial class MainForm : Form
         var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        var isoBox = new GroupBox { Text = "ISOs in the boot menu", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        var isoBox = new Card("ISOs in the boot menu") { Dock = DockStyle.Fill };
         var listHolder = new Panel { Dock = DockStyle.Fill };
         listHolder.Controls.Add(emptyLabel);
         listHolder.Controls.Add(list);
@@ -197,7 +198,7 @@ public partial class MainForm : Form
         listButtons.Controls.AddRange(new Control[] { addButton, removeButton, upButton, downButton });
         isoBox.Controls.Add(listHolder);
         isoBox.Controls.Add(listButtons);
-        var detailsBox = new GroupBox { Text = "Selected ISO", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        var detailsBox = new Card("Selected ISO") { Dock = DockStyle.Fill };
         detailsBox.Controls.Add(details);
         top.Controls.Add(isoBox, 0, 0);
         top.Controls.Add(detailsBox, 1, 0);
@@ -208,7 +209,7 @@ public partial class MainForm : Form
         var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
         middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
         middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        var menuBox = new GroupBox { Text = "Boot menu", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        var menuBox = new Card("Boot menu") { Dock = DockStyle.Fill };
         var menuGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
         menuGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         menuGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -227,15 +228,15 @@ public partial class MainForm : Form
         previewHolder.Controls.Add(preview);
         menuGrid.Controls.Add(previewHolder, 1, 0);
         menuBox.Controls.Add(menuGrid);
-        var changesBox = new GroupBox { Text = "Changes to apply", Dock = DockStyle.Fill, Padding = new Padding(6) };
+        var changesBox = new Card("Changes to apply") { Dock = DockStyle.Fill };
         changesPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         changesPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         changesBox.Controls.Add(changesPanel);
         middle.Controls.Add(menuBox, 0, 0);
         middle.Controls.Add(changesBox, 1, 0);
-        Row(middle, SizeType.Absolute, 185);
+        Row(middle, SizeType.Absolute, 205);
 
-        Row(new Label { Text = "Stick layout after this (click a block):", AutoSize = true, Margin = new Padding(3, 6, 3, 0), ForeColor = SystemColors.GrayText });
+        Row(new Label { Text = "Stick layout after this (click a block):", AutoSize = true, Margin = new Padding(4, 8, 3, 2), ForeColor = Theme.TextDim });
         Row(map);
         Row(spaceLabel);
 
@@ -265,6 +266,11 @@ public partial class MainForm : Form
         Controls.Add(toolbar);
         Controls.Add(status);
         Controls.Add(menu);
+
+        Theme.SetKind(applyButton, "accent");
+        ApplyTheme();
+        Theme.Changed += ApplyTheme;
+        Disposed += (_, _) => Theme.Changed -= ApplyTheme;
 
         // ---- events
         refreshButton.Click += (_, _) => LoadDisks();
@@ -394,6 +400,25 @@ public partial class MainForm : Form
                 return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <summary>Colours that depend on light or dark mode; runs at start and when Windows switches mode.</summary>
+    void ApplyTheme()
+    {
+        Theme.ApplyWindow(this);
+        foreach (ToolStripItem i in toolbar.Items)
+            if (i is ToolStripButton b && b.Tag is string glyph)
+            {
+                var old = b.Image;
+                b.Image = Icons.Make(glyph, 22, Theme.Accent);
+                old?.Dispose();
+            }
+        emptyLabel.ForeColor = Theme.TextDim;
+        emptyLabel.BackColor = Theme.Surface;
+        statsLabel.ForeColor = Theme.TextDim;
+        logBox.BackColor = Theme.Surface;
+        if (plan != null) RefreshAll(Selected);
+        else ShowDetails(force: true);
     }
 
     void ShowShortcuts() => MessageBox.Show(this,
@@ -527,9 +552,9 @@ public partial class MainForm : Form
 
     int DetailsWidth => Math.Max(180, details.ClientSize.Width - 24);
 
-    Label Heading(string text) => new() { Text = text, AutoSize = true, MaximumSize = new Size(DetailsWidth, 0), Font = new Font(Font.FontFamily, 11f, FontStyle.Bold), Margin = new Padding(3, 2, 3, 2) };
-    Label Small(string text, Color? color = null) => new() { Text = text, AutoSize = true, MaximumSize = new Size(DetailsWidth, 0), ForeColor = color ?? SystemColors.GrayText, Margin = new Padding(3, 0, 3, 2) };
-    Label Caption(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(3, 8, 3, 1), Font = new Font(Font, FontStyle.Bold) };
+    Label Heading(string text) => new() { Text = text, AutoSize = true, MaximumSize = new Size(DetailsWidth, 0), Font = Theme.Title, Margin = new Padding(3, 2, 3, 4) };
+    Label Small(string text, Color? color = null) => new() { Text = text, AutoSize = true, MaximumSize = new Size(DetailsWidth, 0), ForeColor = color ?? Theme.TextDim, Margin = new Padding(3, 0, 3, 2) };
+    Label Caption(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(3, 10, 3, 2), Font = Theme.Strong };
 
     Control ButtonRow(string text, Action click, string? tip = null, bool enabled = true)
     {
@@ -552,6 +577,7 @@ public partial class MainForm : Form
         {
             details.Controls.Add(Small(plan == null ? "Pick a USB drive above." : plan.Entries.Count == 0
                 ? "Add ISOs to see their options here." : "Select an ISO in the list to see its options."));
+            Theme.Apply(details);
             details.ResumeLayout();
             return;
         }
@@ -561,7 +587,7 @@ public partial class MainForm : Form
         string type = iso?.TypeText ?? (e.Existing!.IsWindows ? "Windows" : e.Casper != null ? "Ubuntu-type live system" : "Other (UEFI)");
         details.Controls.Add(Small($"{e.StatusText} · {type} · {e.SizeText}"));
         details.Controls.Add(Small(e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {Path.GetFileName(iso!.Path)}" : Path.GetFileName(e.FileText)));
-        details.Controls.Add(Small("SHA-256: " + e.HashText, e.NeedsWrite && iso!.HashStatus == HashStatus.Mismatch ? Color.Firebrick : null));
+        details.Controls.Add(Small("SHA-256: " + e.HashText, e.NeedsWrite && iso!.HashStatus == HashStatus.Mismatch ? Theme.Danger : null));
         if (iso != null) details.Controls.Add(ButtonRow("Set SHA-256...", SetHash, "Paste the SHA-256 published for this ISO to check it."));
 
         details.Controls.Add(Caption("Name in the boot menu"));
@@ -604,22 +630,22 @@ public partial class MainForm : Form
             {
                 if (iso.NeedsEsdConvert && iso.Editions.Count > 0)
                 {
-                    details.Controls.Add(Small("Editions kept: " + iso.EditionsText, SystemColors.ControlText));
+                    details.Controls.Add(Small("Editions kept: " + iso.EditionsText, Theme.Text));
                     details.Controls.Add(ButtonRow("Editions...", ChooseEditions));
                 }
-                details.Controls.Add(Small("Setup: " + (iso.Setup.Summary.Length > 0 ? iso.Setup.Summary : "asks everything as normal"), SystemColors.ControlText));
+                details.Controls.Add(Small("Setup: " + (iso.Setup.Summary.Length > 0 ? iso.Setup.Summary : "asks everything as normal"), Theme.Text));
                 details.Controls.Add(ButtonRow("Windows setup...", ChooseSetup, "Automatic setup, drivers, profiles and your own files to run after install."));
             }
             else
             {
-                details.Controls.Add(Small("Setup: " + (e.Existing!.SetupSummary.Length > 0 ? e.Existing.SetupSummary : "asks everything as normal"), SystemColors.ControlText));
+                details.Controls.Add(Small("Setup: " + (e.Existing!.SetupSummary.Length > 0 ? e.Existing.SetupSummary : "asks everything as normal"), Theme.Text));
                 details.Controls.Add(Small("To change its setup, use Replace ISO... with the same ISO."));
             }
         }
         if (e.CanPersist || iso == null && e.Existing is { IsWindows: false, CasperChecked: not true })
         {
             details.Controls.Add(Caption("Ubuntu saved files"));
-            details.Controls.Add(Small(e.PersistBytes > 0 ? $"Keeps your files ({Format.Size(Core.Layout.RoundUp(e.PersistBytes))})" : "Off: starts fresh every time", SystemColors.ControlText));
+            details.Controls.Add(Small(e.PersistBytes > 0 ? $"Keeps your files ({Format.Size(Core.Layout.RoundUp(e.PersistBytes))})" : "Off: starts fresh every time", Theme.Text));
             details.Controls.Add(ButtonRow("Saved files...", ChoosePersist, "Keep files, settings and apps between starts, with a fresh line for installing."));
         }
 
@@ -630,6 +656,7 @@ public partial class MainForm : Form
             actions.Controls.Add(ButtonRow("Start by default", () => { plan.DefaultEntryId = e.Id; RefreshAll(e); }));
         actions.Controls.Add(ButtonRow("Remove", RemoveSelected));
         details.Controls.Add(actions);
+        Theme.Apply(details);
         details.ResumeLayout();
     }
 
@@ -644,13 +671,13 @@ public partial class MainForm : Form
         var changes = plan?.Changes() ?? new();
         if (changes.Count == 0)
         {
-            changesPanel.Controls.Add(new Label { Text = plan == null ? "" : "Nothing to apply yet.", AutoSize = true, ForeColor = SystemColors.GrayText }, 0, 0);
+            changesPanel.Controls.Add(new Label { Text = plan == null ? "" : "Nothing to apply yet.", AutoSize = true, ForeColor = Theme.TextDim }, 0, 0);
         }
         int row = 0;
         foreach (var c in changes)
         {
             var text = new Label { Text = (c.Erases ? "⚠ " : "• ") + c.Text, AutoSize = true, MaximumSize = new Size(Math.Max(120, changesPanel.ClientSize.Width - 70), 0),
-                                   ForeColor = c.Erases ? Color.Firebrick : SystemColors.ControlText, Margin = new Padding(2, 3, 2, 3) };
+                                   ForeColor = c.Erases ? Theme.Danger : Theme.Text, Margin = new Padding(2, 3, 2, 3) };
             changesPanel.Controls.Add(text, 0, row);
             bool canUndo = !(plan!.Fresh && row == 0 && c.Erases);
             if (canUndo)
@@ -661,6 +688,7 @@ public partial class MainForm : Form
             }
             row++;
         }
+        Theme.Apply(changesPanel);
         changesPanel.ResumeLayout();
     }
 
@@ -1139,8 +1167,8 @@ public partial class MainForm : Form
                         e.SizeText,
                         e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {Path.GetFileName(e.NewIso!.Path)}" : Path.GetFileName(e.FileText),
                     }) { Tag = e };
-                    if (e.NeedsWrite && e.NewIso!.HashStatus == HashStatus.Mismatch) item.ForeColor = Color.Firebrick;
-                    else if (e.IsNew || e.IsReplace) item.ForeColor = Color.FromArgb(20, 110, 50);
+                    if (e.NeedsWrite && e.NewIso!.HashStatus == HashStatus.Mismatch) item.ForeColor = Theme.Danger;
+                    else if (e.IsNew || e.IsReplace) item.ForeColor = Theme.Success;
                     list.Items.Add(item);
                     if (e == select) { item.Selected = true; item.Focused = true; }
                     defaultBox.Items.Add(new DefaultItem(e));
@@ -1158,20 +1186,17 @@ public partial class MainForm : Form
             if (plan == null)
             {
                 banner.Text = "Plug in a USB drive.";
-                banner.BackColor = Color.FromArgb(236, 238, 242);
-                banner.ForeColor = SystemColors.ControlText;
+                banner.Kind = InfoBar.Kinds.Info;
             }
             else if (plan.Fresh)
             {
                 banner.Text = $"New stick on {plan.Disk.Name} ({Format.Size(plan.Disk.SizeBytes)}): EVERYTHING on it will be erased when you build.";
-                banner.BackColor = Color.FromArgb(255, 240, 200);
-                banner.ForeColor = Color.FromArgb(120, 70, 0);
+                banner.Kind = InfoBar.Kinds.Warning;
             }
             else
             {
                 banner.Text = $"MultiBoot stick: {StickReport.Summary(plan.Disk, plan.Opened!)}. Only what you change is written.";
-                banner.BackColor = Color.FromArgb(220, 244, 226);
-                banner.ForeColor = Color.FromArgb(20, 90, 40);
+                banner.Kind = InfoBar.Kinds.Success;
             }
         }
         finally { loadingUi = false; }
@@ -1218,8 +1243,8 @@ public partial class MainForm : Form
             : plan.Fresh ? "Erase and build"
             : changes == 0 ? "No changes" : $"Apply {changes} change{(changes == 1 ? "" : "s")}";
         applyButton.Enabled = have && plan!.HasChanges;
-        applyButton.BackColor = applyButton.Enabled ? (plan!.Fresh ? Color.FromArgb(255, 226, 170) : Color.FromArgb(198, 236, 206)) : SystemColors.Control;
-        applyButton.UseVisualStyleBackColor = !applyButton.Enabled;
+        // Erasing the whole drive is shown in the warning colour, applying changes in the accent colour
+        Theme.SetKind(applyButton, plan is { Fresh: true } ? "danger" : "accent");
 
         preview.Display(plan);
         if (plan == null) { spaceLabel.Text = ""; map.Clear(); return; }
@@ -1231,7 +1256,7 @@ public partial class MainForm : Form
             : $"Free space after this: {Format.Size(free)}" +
               (sp.FreeAfter.Count > 1 ? $" (largest single space {Format.Size(Core.Layout.Largest(sp.FreeAfter))})" : "") +
               (plan.ExistingTools != null && !plan.ToolsChanged ? $"   ·   Tools partition {Format.Size(plan.ExistingTools.Size)}, {Format.Size(plan.ToolsUsedBytes)} used" : "");
-        spaceLabel.ForeColor = sp.Errors.Count > 0 ? Color.Firebrick : SystemColors.ControlText;
+        spaceLabel.ForeColor = sp.Errors.Count > 0 ? Theme.Danger : Theme.Text;
     }
 
     void SetBusy(bool on)
@@ -1768,6 +1793,7 @@ public partial class MainForm : Form
         form.Controls.Add(layout);
         form.AcceptButton = ok;
         form.CancelButton = cancel;
+        Theme.ApplyWindow(form);
 
         while (form.ShowDialog(this) == DialogResult.OK)
         {

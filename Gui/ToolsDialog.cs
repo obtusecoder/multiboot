@@ -14,7 +14,7 @@ public class ToolsDialog : Form
     readonly CheckBox useBox = new() { Text = "Have a tools partition (exFAT; shows in Explorer for your own files and tools)", AutoSize = true };
     readonly TrackBar slider = new() { Dock = DockStyle.Top, TickStyle = TickStyle.None, Height = 34 };
     readonly NumericUpDown sizeBox = new() { DecimalPlaces = 1, Increment = 0.5m, Width = 80 };
-    readonly Label rangeLabel = new() { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(8, 7, 0, 0) };
+    readonly Label rangeLabel = new() { AutoSize = true, ForeColor = Theme.TextDim, Margin = new Padding(8, 7, 0, 0) };
     readonly PartitionMap before = new();
     readonly PartitionMap after = new();
     readonly Label guide = new() { AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(3, 8, 3, 3) };
@@ -29,7 +29,8 @@ public class ToolsDialog : Form
         this.plan = plan;
         original = plan.ToolsBytes;
         Text = "Tools partition";
-        Font = SystemFonts.MessageBoxFont!;
+        Font = Theme.Body;
+        Load += (_, _) => Theme.ApplyWindow(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
@@ -42,7 +43,7 @@ public class ToolsDialog : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 660));
 
         if (reason != null)
-            layout.Controls.Add(new Label { Text = reason, AutoSize = true, MaximumSize = new Size(640, 0), ForeColor = Color.Firebrick, Margin = new Padding(3, 0, 3, 8) });
+            layout.Controls.Add(new Label { Text = reason, AutoSize = true, MaximumSize = new Size(640, 0), ForeColor = Theme.Danger, Margin = new Padding(3, 0, 3, 8) });
         layout.Controls.Add(useBox);
 
         var sizeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
@@ -56,11 +57,11 @@ public class ToolsDialog : Form
 
         if (!plan.Fresh)
         {
-            layout.Controls.Add(new Label { Text = "The stick now:", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 8, 3, 0) });
+            layout.Controls.Add(new Label { Text = "The stick now:", AutoSize = true, Font = Theme.Strong, Margin = new Padding(3, 8, 3, 0) });
             before.Width = 650;
             layout.Controls.Add(before);
         }
-        layout.Controls.Add(new Label { Text = plan.Fresh ? "The stick after Build USB:" : "After Apply changes:", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 8, 3, 0) });
+        layout.Controls.Add(new Label { Text = plan.Fresh ? "The stick after Build USB:" : "After Apply changes:", AutoSize = true, Font = Theme.Strong, Margin = new Padding(3, 8, 3, 0) });
         after.Width = 650;
         layout.Controls.Add(after);
         layout.Controls.Add(guide);
@@ -201,7 +202,7 @@ public class ToolsDialog : Form
         }
 
         guide.Text = string.Join("\n\n", lines);
-        guide.ForeColor = sp.Errors.Count > 0 ? Color.Firebrick : SystemColors.ControlText;
+        guide.ForeColor = sp.Errors.Count > 0 ? Theme.Danger : Theme.Text;
         // ISOs that still don't fit are dealt with in the main window; only a tools size that can't work blocks OK
         ok.Enabled = !sp.Errors.Any(e => e.Contains("tools partition", StringComparison.OrdinalIgnoreCase));
     }

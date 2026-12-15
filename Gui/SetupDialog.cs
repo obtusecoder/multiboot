@@ -11,7 +11,7 @@ public class SetupDialog : Form
     readonly ComboBox postRun = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     bool loadingProfile;
 
-    readonly CheckBox enabled = new() { Text = "Automatic setup (answers Windows Setup's questions for you)", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
+    readonly CheckBox enabled = new() { Text = "Automatic setup (answers Windows Setup's questions for you)", AutoSize = true, Font = Theme.Strong };
     readonly CheckBox local = new() { Text = "Local account: no Microsoft account or internet needed", AutoSize = true };
     readonly TextBox account = new() { Width = 180, MaxLength = 20 };
     readonly CheckBox checks = new() { Text = "Skip hardware checks (TPM 2.0, Secure Boot, RAM, CPU)", AutoSize = true };
@@ -33,12 +33,13 @@ public class SetupDialog : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
-        Font = SystemFonts.MessageBoxFont!;
+        Font = Theme.Body;
+        Load += (_, _) => Theme.ApplyWindow(this);
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(14);
 
         var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill };
-        Label Note(string t) => new() { Text = t, AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(22, 0, 3, 6) };
+        Label Note(string t) => new() { Text = t, AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.TextDim, Margin = new Padding(22, 0, 3, 6) };
 
         // Saved sets of choices (kept in the registry on this PC; no passwords are ever part of them)
         var profileRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
@@ -77,7 +78,7 @@ public class SetupDialog : Form
         options.Controls.Add(opt);
         root.Controls.Add(options);
 
-        root.Controls.Add(new Label { Text = "Drivers added to Setup (e.g. Intel RST/VMD so Setup can see the disk):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) });
+        root.Controls.Add(new Label { Text = "Drivers added to Setup (e.g. Intel RST/VMD so Setup can see the disk):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = Theme.Strong });
         root.Controls.Add(drivers);
         var drvButtons = new FlowLayoutPanel { AutoSize = true };
         var addDrv = new Button { Text = "Add folder...", AutoSize = true };
@@ -86,7 +87,7 @@ public class SetupDialog : Form
         root.Controls.Add(drvButtons);
         root.Controls.Add(Note("Choose folders with the extracted driver files (.inf). Subfolders are included."));
 
-        root.Controls.Add(new Label { Text = "After Windows installs, run your own files (needs automatic setup):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) });
+        root.Controls.Add(new Label { Text = "After Windows installs, run your own files (needs automatic setup):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = Theme.Strong });
         var postRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var browsePost = new Button { Text = "Folder...", AutoSize = true };
         var clearPost = new Button { Text = "None", AutoSize = true };
