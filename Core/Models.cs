@@ -241,6 +241,9 @@ public class StickEntry
     public DateTime? LastCheckUtc { get; set; }
     public bool? LastCheckOk { get; set; }
 
+    /// <summary>A Windows installer whose Setup runs the stick's driver-pack step (0.8.0 and later, or added in Driver packs).</summary>
+    public bool DriverHooks { get; set; }
+
     /// <summary>Whether it can start with Secure Boot on (Unknown on entries written before 0.7.4).</summary>
     public SecureBootStatus SecureBoot { get; set; }
 

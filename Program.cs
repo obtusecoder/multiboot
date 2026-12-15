@@ -13,6 +13,7 @@ static class Program
     static int Main(string[] args)
     {
         // Checks of the Windows-only parts (used by the build)
+        if (args.Length == 1 && args[0] == "--drivertest") return MultiBootUSB.Cli.DriverTest.Run();
         if (args.Length == 1 && args[0] == "--selftest")
             return MultiBootUSB.Cli.SelfTest.Run();
 

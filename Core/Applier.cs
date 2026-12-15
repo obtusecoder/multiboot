@@ -858,6 +858,7 @@ public partial class Applier
                 NeedsDriveLetter = iso.WindowsBased,
                 Editions = iso.NeedsEsdConvert ? iso.KeptEditions.Select(k => k.Name).ToList() : new(),
                 SetupSummary = iso.IsWindows ? iso.Setup.Summary : "",
+                DriverHooks = newBootWim != null && iso.Setup.UseDriverPacks,
                 OriginalLabel = iso.VolumeLabel,
                 FatLabel = label,
                 PartitionGuid = part.Guid,
@@ -1257,10 +1258,11 @@ public partial class Applier
                 SetActivity($"Customising Windows Setup ({what})", false, $"Adding drivers from {Path.GetFileName(folder.TrimEnd('\\'))}");
                 RunDism($"/Image:\"{mount}\" /Add-Driver /Driver:\"{folder}\" /Recurse", ct);
             }
-            if (iso.Setup.Enabled)
+            if (UnattendBuilder.For(iso.Setup, language) is string answers)
             {
-                Say("    Adding the automatic setup answer file");
-                File.WriteAllText(Path.Combine(mount, "Autounattend.xml"), UnattendBuilder.Build(iso.Setup, language), new UTF8Encoding(false));
+                Say(iso.Setup.Enabled ? "    Adding the automatic setup answer file" + (iso.Setup.UseDriverPacks ? " (with the driver-pack step)" : "")
+                                      : "    Adding the driver-pack step (Setup still asks everything as normal)");
+                File.WriteAllText(Path.Combine(mount, "Autounattend.xml"), answers, new UTF8Encoding(false));
             }
             SetActivity($"Customising Windows Setup ({what})", false, "Saving Setup's image (DISM)");
             RunDism($"/Unmount-Image /MountDir:\"{mount}\" /Commit", ct);

@@ -55,6 +55,11 @@ jobs:
       - name: Self-test (shared PowerShell session, copying, read-back)
         run: ./out/MultiBootUSB.exe --selftest
 
+      - name: Driver packs (real Dell/HP/Lenovo catalogs, Intel RST, install script)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: ./out/MultiBootUSB.exe --drivertest
+
       - name: Screenshots of the window (sample data; checks the layout)
         continue-on-error: true
         timeout-minutes: 3

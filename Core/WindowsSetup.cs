@@ -65,7 +65,13 @@ public class WindowsSetupOptions
     /// <summary>Where the post-install folder ends up on the installed PC.</summary>
     public const string PostInstallTarget = @"MultiBootUSB\PostInstall";
 
-    public bool ChangesBootImage => Enabled || DriverFolders.Count > 0;
+    /// <summary>
+    /// Installs the stick's driver pack for the PC being installed (if the stick has one for it), and
+    /// Windows Update drivers if they're turned on (Driver packs, on the toolbar). Works with or without automatic setup.
+    /// </summary>
+    public bool UseDriverPacks { get; set; } = true;
+
+    public bool ChangesBootImage => Enabled || DriverFolders.Count > 0 || UseDriverPacks;
 
     public WindowsSetupOptions Clone() => new()
     {
@@ -73,6 +79,7 @@ public class WindowsSetupOptions
         UkRegion = UkRegion, SkipPrivacy = SkipPrivacy, SkipWifi = SkipWifi, NoAutoBitLocker = NoAutoBitLocker,
         ComputerName = ComputerName, Organization = Organization, Edition = Edition, ProductKey = ProductKey,
         DriverFolders = DriverFolders.ToList(), PostInstallFolder = PostInstallFolder, PostInstallRun = PostInstallRun,
+        UseDriverPacks = UseDriverPacks,
     };
 
     /// <summary>Short description for the list and logs.</summary>
@@ -129,6 +136,73 @@ public static class UnattendBuilder
                         "xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
 
     static string X(string s) => SecurityElement.Escape(s) ?? "";
+
+    /// <summary>The answer file for an ISO: automatic setup if on, plus the driver-pack step if on (null = none needed).</summary>
+    public static string? For(WindowsSetupOptions o, string? setupLanguage)
+    {
+        string? xml = o.Enabled ? Build(o, setupLanguage) : null;
+        if (o.UseDriverPacks) xml = AddDriverHooks(xml);
+        return xml;
+    }
+
+    /// <summary>
+    /// Adds the driver-pack step to an answer file (or makes one with only that step, which leaves every
+    /// Setup question as normal): in the specialize pass, the new Windows runs the stick's driver script.
+    /// Nothing is added twice.
+    /// </summary>
+    public static string AddDriverHooks(string? xml)
+    {
+        System.Xml.Linq.XNamespace ns = Ns;
+        System.Xml.Linq.XNamespace wcm = "http://schemas.microsoft.com/WMIConfig/2002/State";
+        System.Xml.Linq.XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+        var doc = string.IsNullOrWhiteSpace(xml)
+            ? new System.Xml.Linq.XDocument(new System.Xml.Linq.XDeclaration("1.0", "utf-8", null),
+                new System.Xml.Linq.XComment(" Written by MultiBoot USB Builder: only installs the stick's driver pack; Setup asks everything as normal. "),
+                new System.Xml.Linq.XElement(ns + "unattend"))
+            : System.Xml.Linq.XDocument.Parse(xml);
+        var root = doc.Root!;
+        if (root.ToString().Contains(DriverPacks.Folder + "\\" + DriverPacks.ScriptName, StringComparison.OrdinalIgnoreCase)) return Text(doc);
+
+        var pass = root.Elements(ns + "settings").FirstOrDefault(e => (string?)e.Attribute("pass") == "specialize");
+        if (pass == null)
+        {
+            pass = new System.Xml.Linq.XElement(ns + "settings", new System.Xml.Linq.XAttribute("pass", "specialize"));
+            // Passes in Setup's order: windowsPE, offlineServicing, then specialize
+            var after = root.Elements(ns + "settings").LastOrDefault(e => (string?)e.Attribute("pass") is "windowsPE" or "offlineServicing");
+            if (after != null) after.AddAfterSelf(pass); else root.AddFirst(pass);
+        }
+        var comp = pass.Elements(ns + "component").FirstOrDefault(c => (string?)c.Attribute("name") == "Microsoft-Windows-Deployment");
+        if (comp == null)
+        {
+            comp = new System.Xml.Linq.XElement(ns + "component",
+                new System.Xml.Linq.XAttribute("name", "Microsoft-Windows-Deployment"),
+                new System.Xml.Linq.XAttribute("processorArchitecture", "amd64"),
+                new System.Xml.Linq.XAttribute("publicKeyToken", "31bf3856ad364e35"),
+                new System.Xml.Linq.XAttribute("language", "neutral"),
+                new System.Xml.Linq.XAttribute("versionScope", "nonSxS"),
+                new System.Xml.Linq.XAttribute(System.Xml.Linq.XNamespace.Xmlns + "wcm", wcm.NamespaceName),
+                new System.Xml.Linq.XAttribute(System.Xml.Linq.XNamespace.Xmlns + "xsi", xsi.NamespaceName));
+            pass.Add(comp);
+        }
+        var run = comp.Element(ns + "RunSynchronous");
+        if (run == null) { run = new System.Xml.Linq.XElement(ns + "RunSynchronous"); comp.Add(run); }
+        int order = run.Elements(ns + "RunSynchronousCommand").Select(c => int.TryParse((string?)c.Element(ns + "Order"), out int n) ? n : 0).DefaultIfEmpty(0).Max() + 1;
+        run.Add(new System.Xml.Linq.XElement(ns + "RunSynchronousCommand",
+            new System.Xml.Linq.XAttribute(wcm + "action", "add"),
+            new System.Xml.Linq.XElement(ns + "Order", order),
+            new System.Xml.Linq.XElement(ns + "Description", "Install the stick's driver pack for this PC (MultiBoot USB Builder)"),
+            new System.Xml.Linq.XElement(ns + "Path", DriverPacks.SpecializeCommand)));
+        return Text(doc);
+    }
+
+    static string Text(System.Xml.Linq.XDocument doc)
+    {
+        var sb = new StringBuilder();
+        using (var w = System.Xml.XmlWriter.Create(sb, new System.Xml.XmlWriterSettings { Indent = true, Encoding = new UTF8Encoding(false) }))
+            doc.Save(w);
+        // StringBuilder output says utf-16; the file is written as UTF-8
+        return sb.ToString().Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"") + "\n";
+    }
 
     /// <param name="setupLanguage">The Setup image's own language (e.g. en-GB), so the language screen can be skipped.</param>
     public static string Build(WindowsSetupOptions o, string? setupLanguage)
