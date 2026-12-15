@@ -89,22 +89,36 @@ public static class DriverTest
                     string f2 = Path.Combine(dir, pick.FileName);
                     // Try other ways of unpacking, to learn which one this maker's program wants
                     if (File.Exists(f2))
+                    {
+                        Console.WriteLine($"     session {System.Diagnostics.Process.GetCurrentProcess().SessionId}, interactive {Environment.UserInteractive}");
+                        try
+                        {
+                            using var z = System.IO.Compression.ZipFile.OpenRead(f2);
+                            Console.WriteLine($"     as a zip: {z.Entries.Count} entries, {z.Entries.Count(e => e.Name.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))} inf; first: {string.Join(", ", z.Entries.Take(5).Select(e => e.FullName))}");
+                        }
+                        catch (Exception zx) { Console.WriteLine("     as a zip: " + zx.Message); }
+                        var head = new byte[4096];
+                        using (var fs = File.OpenRead(f2)) { fs.Seek(Math.Max(0, new FileInfo(f2).Length - 4096), SeekOrigin.Begin); fs.Read(head, 0, head.Length); }
+                        Console.WriteLine("     ends with: " + System.Text.Encoding.ASCII.GetString(head.Where(b => b >= 32 && b < 127).ToArray()).Replace("  ", " ")[^Math.Min(200, head.Count(b => b >= 32 && b < 127))..]);
+                    }
+                    string innoLog = Path.Combine(dir, "inno.log");
+                    if (File.Exists(f2))
                         foreach (var (args, shell) in maker == "HP"
-                                     ? new[] { ("/s /e /f \"{0}\"", true), ("/s /e /f {0}", false), ("-s -e -f \"{0}\"", true) }
-                                     : new[] { ("/VERYSILENT /SUPPRESSMSGBOXES /DIR=\"{0}\" /EXTRACT=\"YES\"", true), ("/VERYSILENT /DIR=\"{0}\" /EXTRACT=YES", false),
-                                               ("/SILENT /SUPPRESSMSGBOXES /DIR=\"{0}\"", true) })
+                                     ? new[] { ("-pdf -f\"{0}\" -s", false), ("/s /e /f \"{0}\"", false) }
+                                     : new[] { ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=\"{0}\" /LOG=\"" + innoLog + "\"", false) })
                         {
                             string t = Path.Combine(dir, maker + "-try" + Guid.NewGuid().ToString("N")[..6]);
                             if (maker != "HP") Directory.CreateDirectory(t);
                             var sw2 = System.Diagnostics.Stopwatch.StartNew();
                             try
                             {
-                                var (code, outp) = DriverCatalog.RunTool(f2, string.Format(args, t), TimeSpan.FromMinutes(15), ct, checkExit: false, shell: shell);
+                                var (code, outp) = DriverCatalog.RunTool(f2, string.Format(args, t), TimeSpan.FromMinutes(6), ct, checkExit: false, shell: shell);
                                 int n = Directory.Exists(t) ? Directory.EnumerateFiles(t, "*.inf", SearchOption.AllDirectories).Count() : -1;
                                 Console.WriteLine($"     try [{string.Format(args, "DIR")}] shell={shell}: exit {code}, {sw2.Elapsed.TotalSeconds:0} s, {n} inf {outp.Trim()}");
                             }
                             catch (Exception ex2) { Console.WriteLine($"     try [{args}] shell={shell}: {ex2.Message}"); }
                         }
+                    if (File.Exists(innoLog)) Console.WriteLine("     Inno log:\n" + string.Join("\n", File.ReadAllLines(innoLog).Take(60).Select(l => "       " + l)));
                     if (File.Exists(f2))
                     {
                         var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(f2);
