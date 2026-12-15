@@ -30,7 +30,7 @@ public class DriverPacksDialog : Form
 
     static ListView List(params (string Name, int Width)[] cols)
     {
-        var lv = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, Width = 700, Height = 140, MultiSelect = true };
+        var lv = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, Width = 700, Height = 120, MultiSelect = true };
         foreach (var (n, w) in cols) lv.Columns.Add(n, w);
         return lv;
     }
@@ -47,10 +47,7 @@ public class DriverPacksDialog : Form
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-
-        var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, Padding = new Padding(14) };
+        var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Location = new Point(0, 0), Padding = new Padding(14, 14, 14, 4) };
         Label Head(string t) => new() { Text = t, AutoSize = true, Font = Theme.Strong, Margin = new Padding(3, 12, 3, 4) };
         Label Note(string t) => new() { Text = t, AutoSize = true, MaximumSize = new Size(700, 0), ForeColor = Theme.TextDim, Margin = new Padding(3, 0, 3, 4) };
 
@@ -91,12 +88,23 @@ public class DriverPacksDialog : Form
             root.Controls.Add(hookList);
         }
 
-        root.Controls.Add(spaceLabel);
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
+        // The buttons stay at the bottom; the rest scrolls if the screen is too small for it all
+        var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 2, Padding = new Padding(14, 6, 14, 12) };
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         buttons.Controls.AddRange(new Control[] { cancel, ok });
-        root.Controls.Add(buttons);
-        Controls.Add(root);
+        bottom.Controls.Add(spaceLabel, 0, 0);
+        bottom.Controls.Add(buttons, 1, 0);
+        var scroller = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        scroller.Controls.Add(root);
+        Controls.Add(scroller);
+        Controls.Add(bottom);
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var want = root.GetPreferredSize(Size.Empty);
+        ClientSize = new Size(want.Width + SystemInformation.VerticalScrollBarWidth + 4,
+                              Math.Min(want.Height + bottom.GetPreferredSize(Size.Empty).Height + 4, work.Height - 60));
         AcceptButton = ok;
         CancelButton = cancel;
         Theme.SetKind(ok, "accent");

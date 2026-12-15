@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.8.1",
+    "date": "2026-12-15",
+    "changes": [
+      "Driver packs window: fits on smaller screens (its Apply and Cancel buttons stay at the bottom and the rest scrolls)."
+    ]
+  },
+  {
     "version": "0.8.0",
     "date": "2026-12-15",
     "changes": [
