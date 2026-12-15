@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.6.0",
+    "date": "2026-12-15",
+    "changes": [
+      "New layout. A coloured banner says whether this is a NEW stick (amber: everything is erased) or an existing one (green: only your changes are written), and the main button says \"Erase and build\" or \"Apply 3 changes\".",
+      "Selected ISO panel: only the options that apply to the selected ISO (name, folder, SHA-256, Windows editions and setup, Ubuntu saved files, replace, default, remove), instead of a row of 11 buttons.",
+      "Changes to apply: everything you've changed is listed before anything is written, each with its own Undo.",
+      "Boot menu preview: a small picture of how the stick's menu will look, folders and the default included. Click a line to select that ISO.",
+      "Toolbar with icons for the whole-stick jobs: Check stick, Update boot menu, Newer ISOs, Copy stick, Report, Tools partition, Test drive, Erase and start again, Command line.",
+      "Drag ISO files onto the window to add them; drag ISOs in the list to reorder them.",
+      "USB drives plugged in or out are noticed by themselves (Refresh / F5 still there).",
+      "Keyboard shortcuts: Ctrl+O add, Delete remove, F2 rename, Ctrl+Up/Down move, F5 look for drives (Help > Keyboard shortcuts).",
+      "The partition map is clickable: click an ISO to select it, its saved files or the tools partition to resize them, free space to add an ISO.",
+      "The log is hidden behind Show details (it opens by itself if something fails); a progress card shows what's happening while a job runs."
+    ]
+  },
+  {
     "version": "0.5.1",
     "date": "2026-12-15",
     "changes": [

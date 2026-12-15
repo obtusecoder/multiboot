@@ -354,7 +354,8 @@ public partial class MainForm : Form
     void FitColumns()
     {
         if (list.Columns.Count < 4 || list.ClientSize.Width <= 0) return;
-        int rest = list.ClientSize.Width - list.Columns[0].Width - list.Columns[1].Width - list.Columns[2].Width - 2;
+        // Leave room for the up/down scrollbar whether or not it's showing, so a sideways one never appears
+        int rest = list.Width - SystemInformation.VerticalScrollBarWidth - 6 - list.Columns[0].Width - list.Columns[1].Width - list.Columns[2].Width;
         list.Columns[3].Width = Math.Max(120, rest);
     }
 
@@ -649,8 +650,8 @@ public partial class MainForm : Form
     {
         logBox.Visible = show;
         // The log shares the space with the ISO list instead of squeezing it out on small screens
-        root.RowStyles[logRow] = new RowStyle(SizeType.Percent, show ? 45 : 0);
-        root.RowStyles[topRow] = new RowStyle(SizeType.Percent, show ? 55 : 100);
+        root.RowStyles[logRow] = new RowStyle(SizeType.Percent, show ? 35 : 0);
+        root.RowStyles[topRow] = new RowStyle(SizeType.Percent, show ? 65 : 100);
         logButton.Text = show ? "Hide details ▴" : "Show details ▾";
         if (show) { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); }
     }

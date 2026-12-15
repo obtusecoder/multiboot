@@ -81,6 +81,20 @@ SHA-256 recorded when it was written (`mbusb\hashes` on the boot partition), so 
 shows up before you need it. ISOs written before version 0.4.0 have no record; replace one with the
 same ISO to enable checking it.
 
+### The window
+
+- The **banner** under the drive picker says whether the drive is a **new stick** (amber: everything
+  on it is erased when you build) or an **existing MultiBoot stick** (green: only your changes are
+  written). The main button matches: **Erase and build** or **Apply N changes**.
+- **ISOs in the boot menu**: the list, in menu order. Drag ISO files onto the window to add them,
+  drag rows to reorder. **Selected ISO** shows only the options that apply to it.
+- **Changes to apply** lists everything you've changed, each with its own **Undo**.
+- **Boot menu** sets the title, default and countdown, with a preview of the menu.
+- The **toolbar** has the whole-stick jobs. The **partition map** is clickable.
+- **Show details** opens the log (it opens by itself if something fails).
+- Shortcuts: Ctrl+O add, Delete remove, F2 rename, Ctrl+Up/Down move, F5 look for drives.
+  Plugging a USB drive in or out is noticed by itself.
+
 ### Tools partition
 
 **Tools partition...** adds an optional exFAT partition (label **TOOLS**) at the end of the stick for
