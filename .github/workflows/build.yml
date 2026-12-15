@@ -52,6 +52,9 @@ jobs:
       - name: Build single-file exe
         run: dotnet publish MultiBootUSB.csproj -c Release -o out
 
+      - name: Self-test (shared PowerShell session, copying, read-back)
+        run: ./out/MultiBootUSB.exe --selftest
+
       - name: Screenshots of the window (sample data; checks the layout)
         continue-on-error: true
         timeout-minutes: 3

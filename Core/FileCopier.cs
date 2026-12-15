@@ -13,8 +13,9 @@ public record WrittenFile(string Path, long Length, string Sha256);
 /// </summary>
 public class FileCopier
 {
-    const int Chunk = 4 * 1024 * 1024;
-    readonly byte[] buffer = new byte[Chunk];
+    const int Chunk = 8 * 1024 * 1024;
+    // Two buffers: one is written to the stick (and hashed) while the next is read from the ISO
+    readonly byte[] bufA = new byte[Chunk], bufB = new byte[Chunk];
 
     public List<WrittenFile> Written { get; } = new();
     public long BytesDone { get; private set; }
@@ -49,17 +50,33 @@ public class FileCopier
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long total = 0;
         using (var input = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan))
-        using (var output = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.None, 1))
+        using (var output = new FileStream(dst, new FileStreamOptions
+               {
+                   Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None, BufferSize = 0,
+                   // Space for the whole file is reserved first, so it's laid out in one piece instead of grown chunk by chunk
+                   PreallocationSize = info.Length,
+               }))
         {
-            int read;
-            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            // Reading the next chunk, writing this one and adding it to the SHA-256 all happen at once,
+            // so the stick (the slow part) is kept busy instead of waiting for the other two
+            byte[] cur = bufA, next = bufB;
+            int n = input.Read(cur, 0, Chunk);
+            while (n > 0)
             {
                 ct.ThrowIfCancellationRequested();
-                output.Write(buffer, 0, read);
-                hash.AppendData(buffer, 0, read);
-                total += read;
-                BytesDone += read;
+                byte[] c = cur, nx = next;
+                int len = n;
+                var hashing = Task.Run(() => hash.AppendData(c, 0, len));
+                var reading = Task.Run(() => input.Read(nx, 0, Chunk));
+                try { output.Write(c, 0, len); }
+                finally { try { Task.WaitAll(hashing, reading); } catch { /* their own errors are raised just below */ } }
+                hashing.GetAwaiter().GetResult();
+                int m = reading.GetAwaiter().GetResult();
+                total += len;
+                BytesDone += len;
                 Progress?.Invoke(BytesDone);
+                (cur, next) = (next, cur);
+                n = m;
             }
         }
         Finish(dst, total, hash.GetHashAndReset(), 0);
@@ -138,29 +155,38 @@ public class FileCopier
             }
         }
 
-        // Uncached reads need a buffer lined up on a sector boundary; 4096 suits every drive
-        void* mem = NativeMemory.AlignedAlloc(Chunk, 4096);
+        // Uncached reads need a buffer lined up on a sector boundary; 4096 suits every drive.
+        // Two buffers: the next chunk is read from the stick while this one is added to the SHA-256.
+        IntPtr memA = (IntPtr)NativeMemory.AlignedAlloc(Chunk, 4096), memB = (IntPtr)NativeMemory.AlignedAlloc(Chunk, 4096);
         try
         {
             using (handle)
             {
-                var span = new Span<byte>(mem, Chunk);
                 long length = RandomAccess.GetLength(handle);
-                while (total < length)
+                var h = handle;
+                int ReadAt(IntPtr mem, long offset) => RandomAccess.Read(h, new Span<byte>((void*)mem, Chunk), offset);
+                IntPtr cur = memA, next = memB;
+                int read = length > 0 ? ReadAt(cur, 0) : 0;
+                while (read > 0 && total < length)
                 {
-                    int read = RandomAccess.Read(handle, span, total);
-                    if (read <= 0) break;
                     int use = (int)Math.Min(read, length - total);
-                    hash.AppendData(span[..use]);
+                    bool more = !(read < Chunk && direct) && total + use < length;
+                    long nextOffset = total + use;
+                    IntPtr nx = next;
+                    var reading = more ? Task.Run(() => ReadAt(nx, nextOffset)) : Task.FromResult(0);
+                    try { hash.AppendData(new ReadOnlySpan<byte>((void*)cur, use)); }
+                    finally { try { reading.Wait(); } catch { /* raised just below */ } }
                     total += use;
                     onBytes(use);
-                    if (read < Chunk && direct) break;
+                    read = reading.GetAwaiter().GetResult();
+                    (cur, next) = (next, cur);
                 }
             }
         }
         finally
         {
-            NativeMemory.AlignedFree(mem);
+            NativeMemory.AlignedFree((void*)memA);
+            NativeMemory.AlignedFree((void*)memB);
         }
         return (total, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
     }

@@ -12,6 +12,10 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // Checks of the Windows-only parts (used by the build)
+        if (args.Length == 1 && args[0] == "--selftest")
+            return MultiBootUSB.Cli.SelfTest.Run();
+
         // Pictures of the window with sample data (used by the build to check the layout)
         if (args.Length == 2 && args[0] == "--ui-screenshot")
             return MainForm.Screenshots(args[1]);

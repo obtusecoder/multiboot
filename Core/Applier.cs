@@ -623,7 +623,9 @@ public partial class Applier
 
             // Progress now uses the real size instead of the estimate
             totalWork = Math.Max(1, totalWork + (onStick - iso.OnStickBytes) * 2);
-            long needed = Layout.PartitionBytes(onStick);
+            // Room for the files plus what 32 KB blocks can waste (up to one block per file and folder)
+            long blocks = (long)(iso.FileCount + extra.Count + postFiles.Count + 8) * DiskService.IsoCluster;
+            long needed = Layout.PartitionBytes(onStick + blocks);
             if (needed > StickPlan.Fat32MaxVolume)
                 throw new InvalidOperationException($"{iso.FileName} needs {Format.Size(needed)}, more than the 32 GB a FAT32 partition can be on Windows." +
                     (iso.NeedsEsdConvert ? " Keep fewer Windows editions (Editions...)." : ""));
@@ -639,7 +641,7 @@ public partial class Applier
             if (old != null && old.Size >= needed)
             {
                 touchedOld = true;
-                part = DiskService.Reformat(disk, old.Guid, label);
+                part = DiskService.Reformat(disk, old.Guid, label, DiskService.ClusterFor(old.Size));
             }
             else
             {
@@ -653,7 +655,7 @@ public partial class Applier
                 long off = Layout.Take(free, needed)
                     ?? throw new InvalidOperationException($"Not enough free space on the stick for {iso.FileName}: it needs {Format.Size(needed)}, " +
                                                            $"the largest free space is {Format.Size(Layout.Largest(free))}.");
-                part = DiskService.CreateFat32(disk, off, needed, label);
+                part = DiskService.CreateFat32(disk, off, needed, label, DiskService.ClusterFor(needed));
             }
             created = part;
             string target = part.Letter + @":\";

@@ -19,7 +19,7 @@ public class PlanEntry
     public bool IsReplace => Existing != null && NewIso != null;
     public bool NeedsWrite => NewIso != null;
 
-    public long NeededBytes => NewIso != null ? Layout.PartitionBytes(NewIso.OnStickBytes) : Existing!.PartitionBytes;
+    public long NeededBytes => NewIso != null ? Layout.PartitionBytes(NewIso.OnStickBytes + NewIso.BlockSlackBytes) : Existing!.PartitionBytes;
 
     public string StatusText => IsNew ? "New" : IsReplace ? "Replace" : "On stick";
     public string HashText => Format.Hash(NewIso?.HashStatus ?? Existing!.HashStatus);

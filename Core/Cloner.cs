@@ -102,7 +102,7 @@ public partial class Applier
                 Step($"[{i + 1}/{keep.Count}] Copying \"{e.MenuName}\"");
                 SetActivity($"Copying {i + 1} of {keep.Count}: {e.MenuName}", true);
                 long off = Layout.Take(free, src.Size) ?? throw new InvalidOperationException($"No room for \"{e.MenuName}\".");
-                var p = DiskService.CreateFat32(target.Number, off, src.Size, string.IsNullOrEmpty(e.FatLabel) ? "MBUSB" : e.FatLabel);
+                var p = DiskService.CreateFat32(target.Number, off, src.Size, string.IsNullOrEmpty(e.FatLabel) ? "MBUSB" : e.FatLabel, DiskService.ClusterFor(src.Size));
                 string srcRoot = DiskService.EnsureLetter(source.Number, e.PartitionGuid).Letter + @":\";
                 CopyFiles(srcRoot, p.Letter + @":\", e.MenuName, ct);
                 DiskService.RemoveDriveLetter(source.Number, e.PartitionGuid);

@@ -33,7 +33,7 @@ if (-not $img.Attached) {{ $img = Mount-DiskImage -ImagePath {q} -StorageType IS
 # The drive letter can take a moment to appear after mounting
 for ($i = 0; $i -lt 20; $i++) {{
     $v = Get-DiskImage -ImagePath {q} | Get-Volume
-    if ($v.DriveLetter) {{ Write-Output ""$($v.DriveLetter)|$($v.FileSystemLabel)""; exit 0 }}
+    if ($v.DriveLetter) {{ Write-Output ""$($v.DriveLetter)|$($v.FileSystemLabel)""; return }}
     Start-Sleep -Milliseconds 500
 }}
 throw 'The ISO mounted but Windows did not give it a drive letter.'");
@@ -84,8 +84,10 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
             if (File.Exists(wim)) iso.WimBytes = new FileInfo(wim).Length;
             if (File.Exists(esd)) iso.EsdBytes = new FileInfo(esd).Length;
 
+            iso.FileCount = new DirectoryInfo(root).EnumerateDirectories("*", SearchOption.AllDirectories).Count();
             foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", SearchOption.AllDirectories))
             {
+                iso.FileCount++;
                 iso.ContentBytes += f.Length;
                 bool isTheWim = f.FullName.Equals(wim, StringComparison.OrdinalIgnoreCase)
                                 || f.FullName.Equals(esd, StringComparison.OrdinalIgnoreCase);

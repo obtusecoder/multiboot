@@ -91,6 +91,12 @@ public class IsoImage
         return pick.Count > 0 ? pick : editions.Select(e => e.Index).ToHashSet();
     }
 
+    /// <summary>Files and folders in the ISO (each takes at least one block of the partition).</summary>
+    public int FileCount { get; set; }
+
+    /// <summary>Most the partition's 32 KB blocks can waste: up to one block per file and folder.</summary>
+    public long BlockSlackBytes => (long)FileCount * DiskService.IsoCluster;
+
     /// <summary>Space the ISO's files will take on the stick (plus any post-install files).</summary>
     public long OnStickBytes => (NeedsEsdConvert
         ? ContentBytes - EsdBytes + (long)(EsdBytes * EsdToWimGrowth)

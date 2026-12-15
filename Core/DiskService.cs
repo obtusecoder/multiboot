@@ -122,15 +122,21 @@ if ($d.IsReadOnly) {{ Set-Disk -Number {disk} -IsReadOnly $false }}");
     /// letter, so Windows never sees a blank drive and never asks "format this disk?".
     /// Returns the new partition (with its drive letter).
     /// </summary>
-    public static PartInfo CreateFat32(int disk, long offset, long size, string label) =>
-        CreateFormatted(disk, offset, size, label, "FAT32");
+    public static PartInfo CreateFat32(int disk, long offset, long size, string label, int cluster = 0) =>
+        CreateFormatted(disk, offset, size, label, "FAT32", cluster);
 
-    /// <summary>Creates a partition at an exact place and formats it (FAT32 or exFAT) before it gets a letter.</summary>
-    public static PartInfo CreateFormatted(int disk, long offset, long size, string label, string fileSystem)
+    /// <summary>Block size for an ISO's FAT32 partition: 32 KB (less bookkeeping per GB written) once it's 4 GB or more.</summary>
+    public const int IsoCluster = 32 * 1024;
+    public static int ClusterFor(long partitionBytes) => partitionBytes >= 4L * 1024 * 1024 * 1024 ? IsoCluster : 0;
+
+    static string Unit(int cluster) => cluster > 0 ? $" -AllocationUnitSize {cluster}" : "";
+
+    /// <summary>Creates a partition at an exact place and formats it (FAT32 or exFAT) before it gets a letter. Cluster 0 = Windows' choice.</summary>
+    public static PartInfo CreateFormatted(int disk, long offset, long size, string label, string fileSystem, int cluster = 0)
     {
         string json = PowerShellRunner.Run($@"
 $p = New-Partition -DiskNumber {disk} -Offset {offset} -Size {size}
-Format-Volume -Partition $p -FileSystem {fileSystem} -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null
+Format-Volume -Partition $p -FileSystem {fileSystem}{Unit(cluster)} -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null
 $p = Get-Partition -DiskNumber {disk} -PartitionNumber $p.PartitionNumber
 if (-not ($p.DriveLetter -and [char]::IsLetter($p.DriveLetter))) {{
     Add-PartitionAccessPath -DiskNumber {disk} -PartitionNumber $p.PartitionNumber -AssignDriveLetter
@@ -169,12 +175,12 @@ if ($p) {{ @($p.AccessPaths) | Where-Object {{ $_ -like '\\?\Volume*' }} | Selec
     }
 
     /// <summary>Wipes one partition by formatting it again (it keeps its place and size).</summary>
-    public static PartInfo Reformat(int disk, string guid, string label)
+    public static PartInfo Reformat(int disk, string guid, string label, int cluster = 0)
     {
         PowerShellRunner.Run($@"
 $p = Get-Partition -DiskNumber {disk} | Where-Object {{ $_.Guid -eq {PowerShellRunner.Quote(guid)} }}
 if (-not $p) {{ throw 'The partition to replace was not found on the USB drive.' }}
-Format-Volume -Partition $p -FileSystem FAT32 -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null");
+Format-Volume -Partition $p -FileSystem FAT32{Unit(cluster)} -NewFileSystemLabel {PowerShellRunner.Quote(label)} -Confirm:$false -Force | Out-Null");
         return EnsureLetter(disk, guid);
     }
 
