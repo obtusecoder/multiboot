@@ -13,7 +13,7 @@ public class BootMenuPreview : Control
 
     List<Row> rows = new();
     string title = "";
-    string footer = "";
+    string footer = "", countdown = "";
     public event Action<PlanEntry>? EntryClicked;
 
     static readonly Color Back = Color.FromArgb(20, 23, 29), Text1 = Color.FromArgb(220, 223, 228),
@@ -30,7 +30,7 @@ public class BootMenuPreview : Control
     public void Display(StickPlan? plan)
     {
         rows = new();
-        if (plan == null) { title = ""; footer = ""; Invalidate(); return; }
+        if (plan == null) { title = ""; footer = ""; countdown = ""; Invalidate(); return; }
         title = GrubConfig.CleanTitle(plan.MenuTitle);
         string? def = plan.EffectiveDefault;
         var doneFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -52,7 +52,8 @@ public class BootMenuPreview : Control
             if (e.Casper != null && (e.NewIso?.CasperSafe ?? (e.NewIso == null ? e.Existing?.CasperSafe : null)) != null)
                 rows.Add(new Row(name + GrubConfig.SafeSuffix, e, false, false));
         }
-        footer = (plan.TimeoutSeconds is int t ? $"Starts the highlighted one in {t} s.   " : "") + "F9 Check this PC  F10 Reboot  F11 Shut down  F12 UEFI";
+        countdown = plan.TimeoutSeconds is int t ? $"Starts the highlighted one in {t} s" : "";
+        footer = "F9 Check PC  F10 Reboot  F11 Off  F12 UEFI";
         Invalidate();
     }
 
@@ -70,7 +71,7 @@ public class BootMenuPreview : Control
         }
         TextRenderer.DrawText(g, title, Font, new Rectangle(0, 6, Width, Font.Height), Text1, TextFormatFlags.HorizontalCenter);
         int x = Width / 8, w = Width - 2 * x, y = ListTop;
-        int maxRows = Math.Max(1, (Height - ListTop - Font.Height - 10) / RowHeight);
+        int maxRows = Math.Max(1, (Height - ListTop - 2 * Font.Height - 12) / RowHeight);
         foreach (var r in rows.Take(maxRows))
         {
             var rect = new Rectangle(x, y, w, RowHeight - 2);
@@ -81,7 +82,10 @@ public class BootMenuPreview : Control
         }
         if (rows.Count > maxRows)
             TextRenderer.DrawText(g, $"  ... and {rows.Count - maxRows} more", Font, new Rectangle(x, y, w, RowHeight), Dim, TextFormatFlags.VerticalCenter);
-        TextRenderer.DrawText(g, footer, Font, new Rectangle(0, Height - Font.Height - 6, Width, Font.Height), Dim,
+        if (countdown.Length > 0)
+            TextRenderer.DrawText(g, countdown, Font, new Rectangle(0, Height - 2 * Font.Height - 8, Width, Font.Height), Dim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, footer, Font, new Rectangle(0, Height - Font.Height - 5, Width, Font.Height), Dim,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
     }
 

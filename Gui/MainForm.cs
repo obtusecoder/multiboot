@@ -82,7 +82,7 @@ public partial class MainForm : Form
         Font = new Font(FontFamily.GenericMonospace, 9f), BackColor = SystemColors.Window,
     };
     TableLayoutPanel root = null!;
-    int logRow;
+    int logRow, topRow;
 
     // --- updates
     readonly StatusStrip status = new() { SizingGrip = false };
@@ -121,10 +121,12 @@ public partial class MainForm : Form
         AllowDrop = true;
         KeyPreview = true;
 
-        list.Columns.Add("Boot menu (in order)", 230);
-        list.Columns.Add("Status", 230);
-        list.Columns.Add("Size", 70);
-        list.Columns.Add("ISO file", 260);
+        list.Columns.Add("Boot menu (in order)", 210);
+        list.Columns.Add("Status", 240);
+        list.Columns.Add("Size", 62);
+        list.Columns.Add("ISO file", 200);
+        // The file column takes whatever width is left, so there's no sideways scrolling
+        list.Resize += (_, _) => FitColumns();
 
         // ---- menu bar
         var menu = new MenuStrip();
@@ -199,7 +201,8 @@ public partial class MainForm : Form
         detailsBox.Controls.Add(details);
         top.Controls.Add(isoBox, 0, 0);
         top.Controls.Add(detailsBox, 1, 0);
-        Row(top, SizeType.Percent, 58);
+        topRow = root.RowStyles.Count;
+        Row(top, SizeType.Percent, 100);
 
         // Boot menu settings and preview (left), changes to apply (right)
         var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
@@ -230,7 +233,7 @@ public partial class MainForm : Form
         changesBox.Controls.Add(changesPanel);
         middle.Controls.Add(menuBox, 0, 0);
         middle.Controls.Add(changesBox, 1, 0);
-        Row(middle, SizeType.Absolute, 205);
+        Row(middle, SizeType.Absolute, 185);
 
         Row(new Label { Text = "Stick layout after this (click a block):", AutoSize = true, Margin = new Padding(3, 6, 3, 0), ForeColor = SystemColors.GrayText });
         Row(map);
@@ -346,6 +349,13 @@ public partial class MainForm : Form
             AfterStartup();
         };
         RefreshAll();
+    }
+
+    void FitColumns()
+    {
+        if (list.Columns.Count < 4 || list.ClientSize.Width <= 0) return;
+        int rest = list.ClientSize.Width - list.Columns[0].Width - list.Columns[1].Width - list.Columns[2].Width - 2;
+        list.Columns[3].Width = Math.Max(120, rest);
     }
 
     // ================================================================= keyboard, drag and drop, plugging in
@@ -638,7 +648,9 @@ public partial class MainForm : Form
     void ShowLog(bool show)
     {
         logBox.Visible = show;
-        root.RowStyles[logRow] = new RowStyle(SizeType.Absolute, show ? 190 : 0);
+        // The log shares the space with the ISO list instead of squeezing it out on small screens
+        root.RowStyles[logRow] = new RowStyle(SizeType.Percent, show ? 45 : 0);
+        root.RowStyles[topRow] = new RowStyle(SizeType.Percent, show ? 55 : 100);
         logButton.Text = show ? "Hide details ▴" : "Show details ▾";
         if (show) { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); }
     }
@@ -1114,7 +1126,8 @@ public partial class MainForm : Form
             }
             list.EndUpdate();
             emptyLabel.Visible = plan != null && plan.Entries.Count == 0;
-            if (emptyLabel.Visible) emptyLabel.BringToFront();
+            list.Visible = !emptyLabel.Visible;
+            FitColumns();
 
             if (plan == null)
             {
