@@ -255,7 +255,14 @@ public partial class MainForm : Form
         var runButtons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Anchor = AnchorStyles.Right | AnchorStyles.Bottom };
         runButtons.Controls.AddRange(new Control[] { applyButton, cancelButton, logButton });
         runRow.Controls.Add(runButtons, 1, 0);
-        Row(runRow, SizeType.Absolute, 130);
+        Row(runRow, SizeType.Absolute, 116);
+        // Changes wrap to the panel's width (no sideways scrolling), so they're laid out again when it changes
+        changesPanel.HorizontalScroll.Maximum = 0;
+        changesPanel.AutoScroll = false;
+        changesPanel.VerticalScroll.Visible = true;
+        changesPanel.AutoScroll = true;
+        int lastChangesWidth = 0;
+        changesPanel.SizeChanged += (_, _) => { if (Math.Abs(changesPanel.Width - lastChangesWidth) > 8) { lastChangesWidth = changesPanel.Width; ShowChanges(); } };
 
         status.Items.AddRange(new ToolStripItem[] { versionLabel, updateLabel, new ToolStripStatusLabel { Spring = true }, help });
         versionLabel.Text = $"Version {UpdateService.CurrentVersion}";
@@ -715,7 +722,7 @@ public partial class MainForm : Form
         int row = 0;
         foreach (var c in changes)
         {
-            var text = new Label { Text = (c.Erases ? "⚠ " : "• ") + c.Text, AutoSize = true, MaximumSize = new Size(Math.Max(120, changesPanel.ClientSize.Width - 70), 0),
+            var text = new Label { Text = (c.Erases ? "⚠ " : "• ") + c.Text, AutoSize = true, MaximumSize = new Size(Math.Max(120, changesPanel.Width - SystemInformation.VerticalScrollBarWidth - 60), 0),
                                    ForeColor = c.Erases ? Theme.Danger : Theme.Text, Margin = new Padding(2, 3, 2, 3) };
             changesPanel.Controls.Add(text, 0, row);
             bool canUndo = !(plan!.Fresh && row == 0 && c.Erases);
