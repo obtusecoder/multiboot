@@ -12,7 +12,7 @@ public class SetupDialog : Form
     bool loadingProfile;
 
     static readonly string[] PackModes = { "Auto", "Always", "Never" };
-    readonly ComboBox usePacks = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420,
+    readonly ComboBox usePacks = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 400,
         Items = { "Automatic: only when the stick has driver packs", "Always add the driver-pack step", "Never" } };
     readonly CheckBox enabled = new() { Text = "Automatic setup (answers Windows Setup's questions for you)", AutoSize = true, Font = Theme.Strong };
     readonly CheckBox local = new() { Text = "Local account: no Microsoft account or internet needed", AutoSize = true };
@@ -26,7 +26,7 @@ public class SetupDialog : Form
     readonly TextBox org = new() { Width = 180, MaxLength = 60 };
     readonly ComboBox edition = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
     readonly TextBox key = new() { Width = 260, MaxLength = 29 };
-    readonly ListBox drivers = new() { Width = 520, Height = 80, HorizontalScrollbar = true };
+    readonly ListBox drivers = new() { Width = 470, Height = 90, HorizontalScrollbar = true };
     readonly Panel options = new() { AutoSize = true, Dock = DockStyle.Fill };
 
     public SetupDialog(string isoName, WindowsSetupOptions current)
@@ -42,7 +42,7 @@ public class SetupDialog : Form
         Padding = new Padding(14);
 
         var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill };
-        Label Note(string t) => new() { Text = t, AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.TextDim, Margin = new Padding(22, 0, 3, 6) };
+        Label Note(string t) => new() { Text = t, AutoSize = true, MaximumSize = new Size(470, 0), ForeColor = Theme.TextDim, Margin = new Padding(22, 0, 3, 6) };
 
         // Saved sets of choices (kept in the registry on this PC; no passwords are ever part of them)
         var profileRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
@@ -81,38 +81,44 @@ public class SetupDialog : Form
         options.Controls.Add(opt);
         root.Controls.Add(options);
 
-        root.Controls.Add(new Label { Text = "Driver packs (Driver packs, on the toolbar): install the one for the PC being set up", AutoSize = true, Font = Theme.Strong, Margin = new Padding(3, 12, 3, 2) });
-        root.Controls.Add(usePacks);
-        root.Controls.Add(Note("Works with or without automatic setup. Setup matches the PC's model to a pack on the stick's tools partition " +
+        // Right-hand column: drivers and your own files (the window is wide rather than tall, to fit 1080p screens)
+        var right = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, Margin = new Padding(18, 0, 0, 0) };
+        right.Controls.Add(new Label { Text = "Driver packs (Driver packs, on the toolbar): install the one for the PC being set up", AutoSize = true, Font = Theme.Strong, Margin = new Padding(3, 4, 3, 2) });
+        right.Controls.Add(usePacks);
+        right.Controls.Add(Note("Works with or without automatic setup. Setup matches the PC's model to a pack on the stick's tools partition " +
                                "and installs it; without a match, Windows' own drivers are used."));
-        root.Controls.Add(new Label { Text = "Drivers added to Setup (e.g. Intel RST/VMD so Setup can see the disk):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = Theme.Strong });
-        root.Controls.Add(drivers);
+        right.Controls.Add(new Label { Text = "Drivers added to Setup (e.g. Intel RST/VMD so Setup can see the disk):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = Theme.Strong });
+        right.Controls.Add(drivers);
         var drvButtons = new FlowLayoutPanel { AutoSize = true };
         var addDrv = new Button { Text = "Add folder...", AutoSize = true };
         var removeDrv = new Button { Text = "Remove", AutoSize = true };
         drvButtons.Controls.AddRange(new Control[] { addDrv, removeDrv });
-        root.Controls.Add(drvButtons);
-        root.Controls.Add(Note("Choose folders with the extracted driver files (.inf). Subfolders are included."));
+        right.Controls.Add(drvButtons);
+        right.Controls.Add(Note("Choose folders with the extracted driver files (.inf). Subfolders are included."));
 
-        root.Controls.Add(new Label { Text = "After Windows installs, run your own files (needs automatic setup):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = Theme.Strong });
+        right.Controls.Add(new Label { Text = "After Windows installs, run your own files (needs automatic setup):", AutoSize = true, Margin = new Padding(3, 12, 3, 4), Font = Theme.Strong });
         var postRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         var browsePost = new Button { Text = "Folder...", AutoSize = true };
         var clearPost = new Button { Text = "None", AutoSize = true };
         postRow.Controls.AddRange(new Control[] { postFolder, browsePost, clearPost });
-        root.Controls.Add(postRow);
+        right.Controls.Add(postRow);
         var runRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         runRow.Controls.Add(new Label { Text = "File to run:", AutoSize = true, Margin = new Padding(3, 7, 3, 0) });
         runRow.Controls.Add(postRun);
-        root.Controls.Add(runRow);
-        root.Controls.Add(Note("The whole folder is copied into this installer on the stick; Setup puts it in C:\\BootHop\\PostInstall on the new PC, " +
+        right.Controls.Add(runRow);
+        right.Controls.Add(Note("The whole folder is copied into this installer on the stick; Setup puts it in C:\\BootHop\\PostInstall on the new PC, " +
                                "and the file runs at the first sign-in (.cmd, .bat, .ps1, .exe or .msi). Its output goes to run.log in that folder."));
 
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
         var ok = new Button { Text = "OK", AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         buttons.Controls.AddRange(new Control[] { cancel, ok });
-        root.Controls.Add(buttons);
-        Controls.Add(root);
+        var cols = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Fill };
+        cols.Controls.Add(root, 0, 0);
+        cols.Controls.Add(right, 1, 0);
+        cols.Controls.Add(buttons, 0, 1);
+        cols.SetColumnSpan(buttons, 2);
+        Controls.Add(cols);
         AcceptButton = ok;
         CancelButton = cancel;
 

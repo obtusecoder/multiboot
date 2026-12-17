@@ -63,7 +63,7 @@ public partial class MainForm : Form
 
     // --- run
     readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = Theme.Strong, MinimumSize = new Size(140, 30) };
-    readonly Button logButton = new() { Text = "Show details ▾", AutoSize = true, MinimumSize = new Size(140, 30) };
+    readonly Button logButton = new() { Text = "Show details", AutoSize = true, MinimumSize = new Size(140, 30) };
     readonly FlatProgress progress = new() { Dock = DockStyle.Top, Height = 10 };
     readonly Panel progressCard = new() { Dock = DockStyle.Fill, Visible = false };
 
@@ -81,7 +81,7 @@ public partial class MainForm : Form
         Font = new Font("Consolas", 9f),
     };
     TableLayoutPanel root = null!;
-    int logRow, topRow;
+    Form? logWindow;
 
     // --- updates
     readonly StatusStrip status = new() { SizingGrip = false };
@@ -160,7 +160,7 @@ public partial class MainForm : Form
         tbTools = Tool("Tools partition", Icons.Tools, "An exFAT partition at the end of the stick for your own files and portable tools.\nChoose its size, or none.", () => ChooseTools());
         tbDrivers = Tool("Driver packs", Icons.Drivers, "Driver packs for Dell, HP and Lenovo models, Intel storage drivers and Windows Update drivers,\n" +
             "installed by the stick's Windows installers on the PC being set up. Kept on the tools partition.", ShowDriverPacks);
-        tbTest = Tool("Test drive", Icons.Drive, "Checks the drive really holds its size (fake drives don't). ERASES the drive.", TestCapacity);
+        tbTest = Tool("Test drive", Icons.Drive, "Tests the size of the drive. This will ERASE your drive.", TestCapacity);
         tbErase = Tool("Erase and start again", Icons.Delete, "Start a new stick on this drive (nothing is erased until you build).", StartFresh);
         toolbar.Items.Add(new ToolStripSeparator());
         tbCli = Tool("Command line", Icons.Command, "Opens a command prompt for the command-line version.", OpenCommandLine);
@@ -187,10 +187,12 @@ public partial class MainForm : Form
         bannerHolder.Controls.Add(banner);
         Row(bannerHolder);
 
-        // ISO list (left) and the selected ISO's options (right)
-        var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+        // Left: ISO list above the boot menu settings. Right: the selected ISO's options, full height
+        var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+        top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));
         var isoBox = new Card("ISOs in the boot menu") { Dock = DockStyle.Fill };
         var listHolder = new Panel { Dock = DockStyle.Fill };
         listHolder.Controls.Add(emptyLabel);
@@ -203,13 +205,10 @@ public partial class MainForm : Form
         detailsBox.Controls.Add(details);
         top.Controls.Add(isoBox, 0, 0);
         top.Controls.Add(detailsBox, 1, 0);
-        topRow = root.RowStyles.Count;
+        top.SetRowSpan(detailsBox, 2);
         Row(top, SizeType.Percent, 100);
 
-        // Boot menu settings and preview (left), changes to apply (right)
-        var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
-        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
-        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+        // Boot menu settings and preview (under the ISO list)
         var menuBox = new Card("Boot menu") { Dock = DockStyle.Fill };
         var menuGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
         menuGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -229,36 +228,34 @@ public partial class MainForm : Form
         previewHolder.Controls.Add(preview);
         menuGrid.Controls.Add(previewHolder, 1, 0);
         menuBox.Controls.Add(menuGrid);
+        top.Controls.Add(menuBox, 0, 1);
         var changesBox = new Card("Changes to apply") { Dock = DockStyle.Fill };
         changesPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         changesPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         changesBox.Controls.Add(changesPanel);
-        middle.Controls.Add(menuBox, 0, 0);
-        middle.Controls.Add(changesBox, 1, 0);
-        Row(middle, SizeType.Absolute, 190);
 
         Row(new Label { Text = "Stick layout after this (click a block):", AutoSize = true, Margin = new Padding(4, 8, 3, 2), ForeColor = Theme.TextDim });
         Row(map);
         Row(spaceLabel);
 
-        // Progress (left, while something runs) and the main buttons (right)
-        var runRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 6, 0, 0) };
+        // Bottom: changes to apply (or, while something runs, its progress) on the left; the main buttons on the right
+        var runRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 6, 0, 0) };
         runRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         runRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        progressCard.Dock = DockStyle.Top;
         progressCard.Height = 58;
         progressCard.Controls.Add(statsLabel);
         progressCard.Controls.Add(activityLabel);
         progressCard.Controls.Add(progress);   // added last = shown on top
-        var progressHolder = new Panel { Dock = DockStyle.Fill, Height = 58 };
-        progressHolder.Controls.Add(progressCard);
-        runRow.Controls.Add(progressHolder, 0, 0);
-        var runButtons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Anchor = AnchorStyles.Right | AnchorStyles.Top };
+        var bottomLeft = new Panel { Dock = DockStyle.Fill };
+        bottomLeft.Controls.Add(changesBox);
+        bottomLeft.Controls.Add(progressCard);
+        progressCard.VisibleChanged += (_, _) => changesBox.Visible = !progressCard.Visible;
+        runRow.Controls.Add(bottomLeft, 0, 0);
+        var runButtons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Anchor = AnchorStyles.Right | AnchorStyles.Bottom };
         runButtons.Controls.AddRange(new Control[] { applyButton, cancelButton, logButton });
         runRow.Controls.Add(runButtons, 1, 0);
-        Row(runRow);
-        logRow = root.RowStyles.Count;
-        Row(logBox, SizeType.Absolute, 0);
-        logBox.Visible = false;
+        Row(runRow, SizeType.Absolute, 130);
 
         status.Items.AddRange(new ToolStripItem[] { versionLabel, updateLabel, new ToolStripStatusLabel { Spring = true }, help });
         versionLabel.Text = $"Version {UpdateService.CurrentVersion}";
@@ -287,7 +284,7 @@ public partial class MainForm : Form
         upButton.Click += (_, _) => MoveSelected(-1);
         downButton.Click += (_, _) => MoveSelected(+1);
         cancelButton.Click += (_, _) => CancelBuild();
-        logButton.Click += (_, _) => ShowLog(!logBox.Visible);
+        logButton.Click += (_, _) => ShowLog(logWindow?.Visible != true);
         list.SelectedIndexChanged += (_, _) => { if (!loadingUi) { ShowDetails(); UpdateButtons(); } };
         list.BeforeLabelEdit += (_, e) => e.CancelEdit = busy;
         list.AfterLabelEdit += OnRenamed;
@@ -672,15 +669,15 @@ public partial class MainForm : Form
             {
                 if (iso.NeedsEsdConvert && iso.Editions.Count > 0)
                 {
-                    details.Controls.Add(Small("Editions kept: " + iso.EditionsText, Theme.Text));
+                    details.Controls.Add(Small($"Editions: {iso.KeepEditions.Count} of {iso.Editions.Count} included", Theme.Text));
                     details.Controls.Add(ButtonRow("Editions...", ChooseEditions));
                 }
-                details.Controls.Add(Small("Setup: " + (iso.Setup.Summary.Length > 0 ? iso.Setup.Summary : "asks everything as normal"), Theme.Text));
+                details.Controls.Add(Small("Setup: " + (iso.Setup.Summary.Length > 0 ? iso.Setup.Summary : "Default"), Theme.Text));
                 details.Controls.Add(ButtonRow("Windows setup...", ChooseSetup, "Automatic setup, drivers, profiles and your own files to run after install."));
             }
             else
             {
-                details.Controls.Add(Small("Setup: " + (e.Existing!.SetupSummary.Length > 0 ? e.Existing.SetupSummary : "asks everything as normal"), Theme.Text));
+                details.Controls.Add(Small("Setup: " + (e.Existing!.SetupSummary.Length > 0 ? e.Existing.SetupSummary : "Default"), Theme.Text));
                 details.Controls.Add(Small("To change its setup, use Replace ISO... with the same ISO."));
             }
         }
@@ -734,14 +731,46 @@ public partial class MainForm : Form
         changesPanel.ResumeLayout();
     }
 
+    /// <summary>The log ("details") in a window of its own beside the main one; closing it just hides it.</summary>
     void ShowLog(bool show)
     {
-        logBox.Visible = show;
-        // The log shares the space with the ISO list instead of squeezing it out on small screens
-        root.RowStyles[logRow] = new RowStyle(SizeType.Percent, show ? 35 : 0);
-        root.RowStyles[topRow] = new RowStyle(SizeType.Percent, show ? 65 : 100);
-        logButton.Text = show ? "Hide details ▴" : "Show details ▾";
-        if (show) { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); }
+        if (logWindow == null)
+        {
+            logWindow = new Form
+            {
+                Text = "BootHop details", ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                Size = new Size(760, 420), MinimumSize = new Size(420, 220), Icon = Icon, Font = Theme.Body,
+            };
+            logBox.Dock = DockStyle.Fill;
+            logBox.Visible = true;
+            logWindow.Padding = new Padding(8);
+            logWindow.Controls.Add(logBox);
+            logWindow.FormClosing += (_, e) =>
+            {
+                if (e.CloseReason != CloseReason.UserClosing) return;
+                e.Cancel = true;
+                ShowLog(false);
+            };
+            Theme.ApplyWindow(logWindow);
+            logWindow.Owner = this;
+        }
+        if (show)
+        {
+            if (!logWindow.Visible)
+            {
+                // Beside the main window when there's room, otherwise over its lower right corner
+                var work = Screen.FromControl(this).WorkingArea;
+                int x = Right + 8 + logWindow.Width <= work.Right ? Right + 8 : Math.Max(work.Left, Right - logWindow.Width - 16);
+                int y = Math.Min(Math.Max(work.Top, Bottom - logWindow.Height), work.Bottom - logWindow.Height);
+                logWindow.Location = new Point(x, y);
+                logWindow.Show();
+            }
+            logWindow.Activate();
+            logBox.SelectionStart = logBox.TextLength;
+            logBox.ScrollToCaret();
+        }
+        else logWindow.Hide();
+        logButton.Text = show ? "Hide details" : "Show details";
     }
 
     // ================================================================= log
