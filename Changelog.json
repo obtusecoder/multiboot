@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.9.3",
+    "date": "2026-12-17",
+    "changes": [
+      "The window opens taller on screens with room (up to 960 pixels high on a 1080p screen), so the ISO list shows more rows.",
+      "Changes to apply: the Undo links are no longer cut off, and the list doesn't scroll sideways."
+    ]
+  },
+  {
     "version": "0.9.2",
     "date": "2026-12-17",
     "changes": [
