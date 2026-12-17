@@ -85,14 +85,15 @@ public static class RawDisk
     /// Writes a whole file (an ISO image) to the start of the partition, then reads it back uncached and
     /// returns the SHA-256 of what was read back (lower case). progress gets (done, total) over both passes.
     /// </summary>
-    public static string WriteFile(int disk, PartInfo part, string file, Action<long, long>? progress, Action<string>? log, CancellationToken ct)
+    public static string? WriteFile(int disk, PartInfo part, string file, bool verify, Action<long, long>? progress, Action<string>? log, CancellationToken ct)
     {
         long length = new FileInfo(file).Length;
         if (length > part.Size) throw new InvalidOperationException("The partition is smaller than the ISO.");
-        return WithPartition(disk, part, log, (h, start) =>
+        return WithPartition<string?>(disk, part, log, (h, start) =>
         {
             WriteStream(h, start, file, length, (d) => progress?.Invoke(d, length * 2), ct);
-            return HashRange(h, start, length, d => progress?.Invoke(length + d, length * 2), ct);
+            // Not read back: null (checked later with Check stick)
+            return verify ? HashRange(h, start, length, d => progress?.Invoke(length + d, length * 2), ct) : null;
         });
     }
 

@@ -66,10 +66,18 @@ public class WindowsSetupOptions
     public const string PostInstallTarget = @"BootHop\PostInstall";
 
     /// <summary>
-    /// Installs the stick's driver pack for the PC being installed (if the stick has one for it), and
-    /// Windows Update drivers if they're turned on (Driver packs, on the toolbar). Works with or without automatic setup.
+    /// The driver-pack step (installs the stick's driver pack for the PC being set up, and Windows Update drivers
+    /// if they're on): "Auto" = only when the stick has driver packs or Windows Update drivers on (otherwise the
+    /// Setup image isn't touched, which saves a minute or two per Windows ISO); "Always"; "Never".
     /// </summary>
-    public bool UseDriverPacks { get; set; } = true;
+    public string DriverPacksMode { get; set; } = "Auto";
+
+    /// <summary>Whether this build adds the driver-pack step (worked out from DriverPacksMode when the ISO is written).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UseDriverPacks { get; set; }
+
+    public bool WantsDriverPacks(bool stickHasPacks) =>
+        DriverPacksMode == "Always" || (DriverPacksMode != "Never" && stickHasPacks);
 
     public bool ChangesBootImage => Enabled || DriverFolders.Count > 0 || UseDriverPacks;
 
@@ -79,7 +87,7 @@ public class WindowsSetupOptions
         UkRegion = UkRegion, SkipPrivacy = SkipPrivacy, SkipWifi = SkipWifi, NoAutoBitLocker = NoAutoBitLocker,
         ComputerName = ComputerName, Organization = Organization, Edition = Edition, ProductKey = ProductKey,
         DriverFolders = DriverFolders.ToList(), PostInstallFolder = PostInstallFolder, PostInstallRun = PostInstallRun,
-        UseDriverPacks = UseDriverPacks,
+        DriverPacksMode = DriverPacksMode, UseDriverPacks = UseDriverPacks,
     };
 
     /// <summary>Short description for the list and logs.</summary>

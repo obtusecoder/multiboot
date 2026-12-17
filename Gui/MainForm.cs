@@ -62,8 +62,8 @@ public partial class MainForm : Form
     readonly PartitionMap map = new();
 
     // --- run
-    readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = Theme.Strong, MinimumSize = new Size(160, 36) };
-    readonly Button logButton = new() { Text = "Show details ▾", AutoSize = true };
+    readonly Button applyButton = new() { Text = "Build USB", AutoSize = true, Font = Theme.Strong, MinimumSize = new Size(140, 30) };
+    readonly Button logButton = new() { Text = "Show details ▾", AutoSize = true, MinimumSize = new Size(140, 30) };
     readonly FlatProgress progress = new() { Dock = DockStyle.Top, Height = 10 };
     readonly Panel progressCard = new() { Dock = DockStyle.Fill, Visible = false };
 
@@ -405,6 +405,38 @@ public partial class MainForm : Form
                 return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <summary>
+    /// A partition on the stick that BootHop didn't make (a Linux one, not in the stick's records): almost always
+    /// the one Ubuntu makes by itself in free space. Asks, in plain words, whether to remove it at the next Apply.
+    /// </summary>
+    bool AskRemoveForeign(UsbDisk disk, List<PartInfo> foreign)
+    {
+        long bytes = foreign.Sum(f => f.Size);
+        string what = foreign.Count == 1 ? $"a {Format.Size(bytes)} partition" : $"{foreign.Count} partitions ({Format.Size(bytes)} in all)";
+        var remove = new TaskDialogButton("Remove it when I apply changes");
+        var keep = new TaskDialogButton("Keep it");
+        var page = new TaskDialogPage
+        {
+            Caption = Text,
+            Icon = TaskDialogIcon.Information,
+            Heading = $"{disk.Name} has {what} that BootHop didn't make",
+            Text = "It's almost certainly one Ubuntu made by itself: Ubuntu sticks written by older versions of this app (0.4.2 or earlier) " +
+                   "let Ubuntu use the stick's free space to save its settings and logs.\n\n" +
+                   "Removing it gives that space back for more ISOs. Nothing is removed now: it goes when you click Apply changes, " +
+                   "and you can undo it in the Changes list before then.\n\n" +
+                   "Keep it if you made it yourself or it holds files you want.",
+            Buttons = { remove, keep },
+            DefaultButton = keep,
+            Expander = new TaskDialogExpander
+            {
+                Text = "The Ubuntu ISOs on this stick are also updated so Ubuntu doesn't make it again. " +
+                       string.Join(" ", foreign.Select(f => $"Partition: {Format.Size(f.Size)} at {Format.Size(f.Offset)} from the start of the stick.")),
+                CollapsedButtonText = "More details",
+            },
+        };
+        return TaskDialog.ShowDialog(this, page) == remove;
     }
 
     /// <summary>Colours that depend on light or dark mode; runs at start and when Windows switches mode.</summary>
@@ -815,13 +847,7 @@ public partial class MainForm : Form
             {
                 long bytes = foreign.Sum(f => f.Size);
                 Log($"    {foreign.Count} partition(s) on the stick weren't made by this app ({Format.Size(bytes)}): Ubuntu makes one by itself.");
-                plan.RemoveForeign = MessageBox.Show(this,
-                    $"This stick has {(foreign.Count == 1 ? "a partition" : $"{foreign.Count} partitions")} this app didn't make ({Format.Size(bytes)}).\n\n" +
-                    "Ubuntu makes one by itself in the stick's free space when it's started from a stick written by version 0.4.2 or earlier. " +
-                    "It takes the space meant for more ISOs, and may hold Ubuntu's logs from those starts.\n\n" +
-                    "Remove it when you next click Apply changes? Nothing is removed until then. " +
-                    "(Ubuntu ISOs on the stick are also told not to do this again.)",
-                    "Partition made by Ubuntu", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+                plan.RemoveForeign = AskRemoveForeign(disk, foreign);
             }
         }
         catch (Exception ex)
@@ -1352,6 +1378,8 @@ public partial class MainForm : Form
         applier.Log += Log;
         applier.Progress += p => Ui(() => progress.Value = Math.Clamp(p, 0, 100));
         applier.Status += info => Ui(() => ShowStatus(info));
+        // Asked once, when the first ISO has been written: read back now, or leave it to Check stick
+        applier.AskCheckNow = context => (bool)Invoke(() => CheckDialog.Ask(this, context));
         var thePlan = plan;
 
         SetBusy(true);

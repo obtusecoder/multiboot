@@ -48,8 +48,45 @@ public partial class Applier
     }
 
     /// <summary>Starts a named step: shown in the window and, if something fails, named in the log.</summary>
+    bool stickHasPacks;
+
+    /// <summary>
+    /// Asked once per build, when the first ISO has been copied: true = read everything back now (as usual),
+    /// false = skip it in this build and check later with Check stick. Not set (e.g. the command line) = always check.
+    /// </summary>
+    public Func<string, bool>? AskCheckNow;
+    bool? checkNow;
+
+    bool CheckNow(string context)
+    {
+        if (checkNow == null)
+        {
+            checkNow = AskCheckNow?.Invoke(context) ?? true;
+            Say(checkNow.Value ? "Reading back: each ISO is checked as it's written."
+                               : "Reading back: skipped in this build (chosen). Run Check stick afterwards to check the new ISOs.");
+        }
+        return checkNow.Value;
+    }
+
+    /// <summary>True when the stick's tools partition has driver packs or Windows Update drivers turned on.</summary>
+    static bool StickHasDriverPacks(int disk, StickManifest m)
+    {
+        if (m.ToolsPartitionGuid is not string guid) return false;
+        try
+        {
+            var store = DriverPacks.Load(DiskService.EnsureLetter(disk, guid).Letter + @":\");
+            return store.Packs.Count > 0 || store.WindowsUpdate;
+        }
+        catch { return false; }
+    }
+
+    // ---- where the time went (summarised at the end of the log)
+    readonly List<(string What, DateTime Start)> stepTimes = new();
+    DateTime buildStart = DateTime.Now;
+
     void Step(string what, bool show = true)
     {
+        lock (stepTimes) stepTimes.Add((what, DateTime.Now));
         step = what;
         if (show) Say(what);
         else lock (logText) logText.Append($"[{DateTime.Now:HH:mm:ss}]   step: {what}\r\n");
@@ -403,6 +440,12 @@ public partial class Applier
                 SaveMenu(bootRoot, manifest, plan, done);
             }
 
+            // Does the stick have driver packs (so Windows ISOs need the driver-pack step)?
+            stickHasPacks = StickHasDriverPacks(disk, manifest);
+            if (plan.Entries.Any(x => x.NeedsWrite && x.NewIso!.IsWindows))
+                Say(stickHasPacks ? "Driver packs: on the stick, so new Windows ISOs get the driver-pack step."
+                                  : "Driver packs: none on the stick.");
+
             // ---- 2. Write each new or replacement ISO
             var writes = plan.Entries.Where(e => e.NeedsWrite).ToList();
             totalWork = Math.Max(1, writes.Sum(e => e.NewIso!.OnStickBytes) * 2);   // copy + verify
@@ -476,10 +519,51 @@ public partial class Applier
                 }
                 catch (Exception ex) { Say("(Couldn't put the old ISO back in the menu: " + ex.Message + ")"); }
             }
+            lock (logText) logText.Append(TimeSummary());
             SaveLog(bootRoot, ok, cancelled);
             HideFromExplorer(plan.Disk.Number);
         }
     }
+
+    /// <summary>
+    /// "Where the time went": how long each kind of step took in this build, and the slowest steps,
+    /// so a slow build can be traced to copying, reading back, Windows Setup images, etc.
+    /// </summary>
+    string TimeSummary()
+    {
+        List<(string What, DateTime Start)> steps;
+        lock (stepTimes) steps = stepTimes.ToList();
+        if (steps.Count == 0) return "";
+        var end = DateTime.Now;
+        var timed = steps.Select((x, i) => (x.What, Took: (i + 1 < steps.Count ? steps[i + 1].Start : end) - x.Start)).ToList();
+        static string Kind(string w) =>
+            w.StartsWith("Copying") ? "Copying files to the stick"
+            : w.StartsWith("Checking what was written") || w.Contains("reading it back") ? "Reading back (checking)"
+            : w.Contains("Setup image") || w.StartsWith("Customising") || w.Contains("boot.wim") ? "Windows Setup images (DISM)"
+            : w.StartsWith("Splitting") || w.StartsWith("Converting") ? "Converting/splitting Windows images"
+            : w.StartsWith("Erasing") || w.StartsWith("Creating") || w.StartsWith("Removing") ? "Making/removing partitions"
+            : w.StartsWith("Mounting") ? "Opening ISOs"
+            : w.Contains("whole ISO") ? "Writing whole ISOs"
+            : "Everything else";
+        static string T(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes:00}m" : t.TotalMinutes >= 1 ? $"{(int)t.TotalMinutes}m {t.Seconds:00}s" : $"{t.TotalSeconds:0.0}s";
+        var total = end - buildStart;
+        var sb = new StringBuilder("\r\n==================== WHERE THE TIME WENT ====================\r\n");
+        sb.Append($"Total: {T(total)}\r\n");
+        foreach (var g in timed.GroupBy(x => Kind(x.What)).Select(g => (g.Key, Took: TimeSpan.FromTicks(g.Sum(x => x.Took.Ticks)))).OrderByDescending(g => g.Took))
+            sb.Append($"  {g.Key,-38} {T(g.Took),9}  ({100 * g.Took.Ticks / Math.Max(1, total.Ticks)}%)\r\n");
+        sb.Append("Slowest steps:\r\n");
+        foreach (var x in timed.OrderByDescending(x => x.Took).Take(10))
+            sb.Append($"  {T(x.Took),9}  {x.What}\r\n");
+        if (bytesWritten > 0 && copyTime > TimeSpan.Zero)
+            sb.Append($"Average write speed while copying: {Format.Size((long)(bytesWritten / copyTime.TotalSeconds))}/s\r\n");
+        if (bytesRead > 0 && readTime > TimeSpan.Zero)
+            sb.Append($"Average read speed while checking: {Format.Size((long)(bytesRead / readTime.TotalSeconds))}/s\r\n");
+        sb.Append("=============================================================\r\n");
+        return sb.ToString();
+    }
+
+    long bytesWritten, bytesRead;
+    TimeSpan copyTime, readTime;
 
     /// <summary>
     /// Keeps the stick out of Explorer. The boot menu partition and ISOs that don't boot through
@@ -585,7 +669,9 @@ public partial class Applier
             itemTotal = iso.FileBytes;
             SetActivity($"Copying {what}", true);
             bool checking = false;
-            string readBack = RawDisk.WriteFile(disk, part, iso.Path, (done, total) =>
+            bool verify = CheckNow($"{iso.FileName} is ready to be written");
+            var copyClock = Stopwatch.StartNew();
+            string? readBack = RawDisk.WriteFile(disk, part, iso.Path, verify, (done, total) =>
             {
                 if (!checking && done > iso.FileBytes)
                 {
@@ -596,9 +682,15 @@ public partial class Applier
                 Report(baseWork + done, totalWork);
             }, Say, ct);
             workDone += iso.FileBytes * 2;
-            if (!string.IsNullOrEmpty(iso.Sha256) && !readBack.Equals(iso.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"{iso.FileName} didn't read back from the USB drive as written (SHA-256 differs). The USB drive may be faulty.");
-            Say("    Verified: what's on the stick has the same SHA-256 as the ISO.");
+            copyTime += copyClock.Elapsed;
+            bytesWritten += iso.FileBytes;
+            if (readBack == null) Say("    Not read back now (you chose to check later): run Check stick to check it.");
+            else
+            {
+                if (!string.IsNullOrEmpty(iso.Sha256) && !readBack.Equals(iso.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"{iso.FileName} didn't read back from the USB drive as written (SHA-256 differs). The USB drive may be faulty.");
+                Say("    Verified: what's on the stick has the same SHA-256 as the ISO.");
+            }
 
             complete = true;
             return new StickEntry
@@ -711,6 +803,9 @@ public partial class Applier
             // installer uses them, not another Windows installer on the same stick
             string bootWim = Path.Combine(src, @"sources\boot.wim");
             string? newBootWim = null;
+            iso.Setup.UseDriverPacks = iso.IsWindows && iso.Setup.WantsDriverPacks(stickHasPacks);
+            if (iso.IsWindows && !iso.Setup.UseDriverPacks && iso.Setup.DriverPacksMode == "Auto")
+                Say("    No driver packs on the stick, so Setup's image is left as it is for them (add them later in Driver packs).");
             if (iso.IsWindows && iso.Setup.ChangesBootImage && File.Exists(bootWim))
             {
                 long bootBytes = new FileInfo(bootWim).Length;
@@ -771,6 +866,7 @@ public partial class Applier
 
             // ---- c. Copy
             Step($"Copying the files of {iso.FileName} to the stick", show: false);
+            var copyClock = Stopwatch.StartNew();
             SetActivity($"Copying {what}", true);
             long baseWork = workDone;
             itemBase = baseWork;
@@ -825,11 +921,23 @@ public partial class Applier
                     Say("    WARNING: no boot config mentioned the old label. If this ISO looks for its label, it may not boot.");
             }
 
-            // ---- d. Read it back
+            DiskService.Flush(new[] { part.Letter });
+            copyTime += copyClock.Elapsed;
+            bytesWritten += copier.Written.Sum(w => w.Length);
+
+            // ---- d. Read it back (or later, with Check stick, if that was chosen when this step was first reached)
+            if (!CheckNow($"{iso.FileName} has been copied"))
+            {
+                workDone += onStick;
+                Say("    Not read back now (you chose to check later): run Check stick to check it.");
+                StickStore.SaveHashes(bootRoot, e.Id, target, copier.Written);
+                complete = true;
+                return MakeEntry();
+            }
             Step($"Checking what was written for {iso.FileName} (reading it back from the stick)", show: false);
+            var readClock = Stopwatch.StartNew();
             Say("    Checking what was written...");
             SetActivity($"Checking {what}", false, "Saving everything to the stick first");
-            DiskService.Flush(new[] { part.Letter });
             long verifyBase = workDone;
             itemBase = verifyBase;
             itemTotal = copier.Written.Sum(w => w.Length);
@@ -842,11 +950,15 @@ public partial class Applier
                     $"{bad.Count} file(s) read back from the USB drive don't match what was written " +
                     $"(first: {bad[0]}). The USB drive may be faulty.");
             Say($"    Verified {copier.Written.Count} files.");
+            readTime += readClock.Elapsed;
+            bytesRead += copier.Written.Sum(w => w.Length);
             // Kept on the stick so Check stick can re-read everything later
             StickStore.SaveHashes(bootRoot, e.Id, target, copier.Written);
 
             complete = true;
-            return new StickEntry
+            return MakeEntry();
+
+            StickEntry MakeEntry() => new StickEntry
             {
                 Id = e.Id,
                 MenuName = GrubConfig.CleanName(e.MenuName),

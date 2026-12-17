@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.9.1",
+    "date": "2026-12-17",
+    "changes": [
+      "Faster builds, your choice: when the first ISO has been written, BootHop asks whether to read everything back now (as before) or skip that in this build and check later with Check stick. Skipping saves about as much time again as the copying. If nobody answers within two minutes, it checks as usual.",
+      "Windows ISOs only get the driver-pack step (which updates Setup's image and adds a minute or two each) when the stick actually has driver packs or Windows Update drivers on. Windows setup... has a choice for it: Automatic, Always or Never. Installers written without it can be given it later in Driver packs.",
+      "Every build log now ends with \"Where the time went\": time spent copying, reading back, preparing Windows Setup images and so on, the slowest steps, and the stick's average write and read speeds.",
+      "The question about a partition BootHop didn't make (usually one Ubuntu made by itself) now names the stick and says plainly what each choice does: \"Remove it when I apply changes\" or \"Keep it\".",
+      "The main button (Build / Apply changes) is now the same size as Show details."
+    ]
+  },
+  {
     "version": "0.9.0",
     "date": "2026-12-15",
     "changes": [
