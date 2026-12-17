@@ -55,7 +55,7 @@ public partial class MainForm : Form
     bool checkingStick;
 
     // --- changes to apply
-    readonly TableLayoutPanel changesPanel = new() { Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 2, Padding = new Padding(2) };
+    readonly TableLayoutPanel changesPanel = new() { Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 2, Padding = new Padding(2, 2, SystemInformation.VerticalScrollBarWidth + 6, 2) };
 
     // --- layout of the stick
     readonly Label spaceLabel = new() { AutoSize = true, Padding = new Padding(0, 2, 0, 0) };
