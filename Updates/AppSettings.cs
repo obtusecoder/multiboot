@@ -12,6 +12,10 @@ public class AppSettings
 {
     public bool CheckUpdates { get; set; } = true;
     public string? LastVersion { get; set; }
+    /// <summary>"Windows" (follow Windows' light or dark setting), "Light" or "Dark".</summary>
+    public string Theme { get; set; } = "Windows";
+    /// <summary>The left menu shrunk to icons.</summary>
+    public bool NarrowMenu { get; set; }
 
     const string KeyPath = @"Software\BootHop";
 
@@ -38,6 +42,8 @@ public class AppSettings
                 Existed = true;
                 s.CheckUpdates = key.GetValue("CheckUpdates") is not int i || i != 0;
                 s.LastVersion = key.GetValue("LastVersion") as string;
+                s.Theme = key.GetValue("Theme") as string ?? "Windows";
+                s.NarrowMenu = key.GetValue("NarrowMenu") is int n && n != 0;
             }
         }
         catch { /* registry not readable: use defaults */ }
@@ -53,6 +59,8 @@ public class AppSettings
             using var key = Registry.CurrentUser.CreateSubKey(KeyPath);
             key.SetValue("CheckUpdates", CheckUpdates ? 1 : 0, RegistryValueKind.DWord);
             if (LastVersion != null) key.SetValue("LastVersion", LastVersion, RegistryValueKind.String);
+            key.SetValue("Theme", Theme, RegistryValueKind.String);
+            key.SetValue("NarrowMenu", NarrowMenu ? 1 : 0, RegistryValueKind.DWord);
         }
         catch { /* settings are a convenience; the app works without them */ }
     }

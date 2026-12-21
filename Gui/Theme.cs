@@ -165,6 +165,9 @@ public static class Theme
         switch (root)
         {
             case Card: root.BackColor = Surface; root.ForeColor = Text; root.Invalidate(); break;
+            case ChangesBar: root.BackColor = Surface; root.Invalidate(); break;
+            case CmdButton or NavRail or SpaceRing or Legend or TabStrip or IsoList: root.BackColor = InsideCard(root) ? Surface : Bg; root.Invalidate(); break;
+            case ToggleSwitch: root.BackColor = InsideCard(root) ? Surface : Bg; root.Invalidate(); break;
             case InfoBar or FlatProgress or BootMenuPreview: root.Invalidate(); break;
             case PartitionMap: root.BackColor = Surface; root.ForeColor = Text; root.Invalidate(); break;
             case Button b: StyleButton(b); break;
@@ -211,7 +214,7 @@ public static class Theme
 
     static bool InsideCard(Control c)
     {
-        for (var p = c.Parent; p != null; p = p.Parent) if (p is Card) return true;
+        for (var p = c.Parent; p != null; p = p.Parent) if (p is Card or CommandBar { Ghost: false }) return true;
         return false;
     }
 
