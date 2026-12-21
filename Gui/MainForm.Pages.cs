@@ -1052,15 +1052,15 @@ public partial class MainForm
                 var hash = iso?.HashStatus ?? e.Existing!.HashStatus;
                 chips.Chips.Add(hash switch
                 {
-                    HashStatus.Verified => ("SHA-256 ✓", Ui.ChipKind.Ok),
-                    HashStatus.Mismatch => ("SHA-256 Mismatch", Ui.ChipKind.Danger),
-                    _ => ("SHA-256 Not Checked", Ui.ChipKind.Plain),
+                    HashStatus.Verified => ("SHA-256 ✓", Gui.Ui.ChipKind.Ok),
+                    HashStatus.Mismatch => ("SHA-256 Mismatch", Gui.Ui.ChipKind.Danger),
+                    _ => ("SHA-256 Not Checked", Gui.Ui.ChipKind.Plain),
                 });
                 chips.Chips.Add(e.SecureBoot switch
                 {
-                    SecureBootStatus.Signed => ("Secure Boot ✓", Ui.ChipKind.Ok),
-                    SecureBootStatus.NeedsOff => ("No Secure Boot", Ui.ChipKind.Warn),
-                    _ => ("Secure Boot Unknown", Ui.ChipKind.Plain),
+                    SecureBootStatus.Signed => ("Secure Boot ✓", Gui.Ui.ChipKind.Ok),
+                    SecureBootStatus.NeedsOff => ("No Secure Boot", Gui.Ui.ChipKind.Warn),
+                    _ => ("Secure Boot Unknown", Gui.Ui.ChipKind.Plain),
                 });
                 tips.SetToolTip(chips, e.SecureBoot == SecureBootStatus.NeedsOff ? $"{GrubConfig.CleanName(e.MenuName)} does not support Secure Boot" : "");
                 col.Controls.Add(chips);
@@ -1426,8 +1426,8 @@ public partial class MainForm
         checkList.Items.Clear();
         if (plan == null) { checkCard.Title = "Last Check"; checkList.EndUpdate(); return; }
         var m = plan.Opened?.Manifest;
-        checkCard.Title = m?.LastCheckUtc is DateTime when
-            ? $"Last Check · {(m.LastCheckOk == true ? "All OK" : "Problems Found")} · {Cap(StickReport.Ago(DateTime.UtcNow - when))}"
+        checkCard.Title = m?.LastCheckUtc is DateTime checkedAt
+            ? $"Last Check · {(m.LastCheckOk == true ? "All OK" : "Problems Found")} · {Cap(StickReport.Ago(DateTime.UtcNow - checkedAt))}"
             : "Last Check · Never Checked";
         foreach (var e in IsoList.MenuOrder(plan))
         {
@@ -1573,7 +1573,7 @@ public class InfoList : Control
             if (r.TileName.Length > 0)
             {
                 var tile = new Rectangle(0, y + (h - LogicalToDeviceUnits(26)) / 2, LogicalToDeviceUnits(26), LogicalToDeviceUnits(26));
-                Ui.Tile(g, tile, r.TileName, r.Windows, tileFont);
+                Gui.Ui.Tile(g, tile, r.TileName, r.Windows, tileFont);
                 x = tile.Right + LogicalToDeviceUnits(12);
             }
             int right = Width;
@@ -1586,7 +1586,7 @@ public class InfoList : Control
             }
             if (r.Chip.Length > 0)
             {
-                var cr = Ui.Chip(g, r.Chip, Ui.ChipKind.New, Font, right, y + h / 2);
+                var cr = Gui.Ui.Chip(g, r.Chip, Gui.Ui.ChipKind.New, Font, right, y + h / 2);
                 right = cr.X - LogicalToDeviceUnits(10);
             }
             TextRenderer.DrawText(g, r.Text, Font, new Rectangle(x, y, Math.Max(0, right - x), h), r.TileName.Length > 0 ? Theme.Text : Theme.TextDim,
@@ -1617,12 +1617,12 @@ public class InspectorHeader : Control
         var g = e.Graphics;
         g.Clear(Theme.Surface);
         var tile = new Rectangle(0, LogicalToDeviceUnits(2), LogicalToDeviceUnits(38), LogicalToDeviceUnits(38));
-        using (var f = new Font(Theme.Strong.FontFamily, 12f, FontStyle.Bold)) Ui.Tile(g, tile, Name2, Windows, f);
+        using (var f = new Font(Theme.Strong.FontFamily, 12f, FontStyle.Bold)) Gui.Ui.Tile(g, tile, Name2, Windows, f);
         int x = tile.Right + LogicalToDeviceUnits(12);
         using (var big = new Font(Theme.Title.FontFamily, 12.5f, FontStyle.Bold))
             TextRenderer.DrawText(g, Name2, big, new Rectangle(x, 0, More.X - x - 4, big.Height), Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         TextRenderer.DrawText(g, Sub, Font, new Rectangle(x, LogicalToDeviceUnits(26), More.X - x - 4, Font.Height), Theme.TextDim, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        Ui.Icon(g, "more", More, Theme.TextDim);
+        Gui.Ui.Icon(g, "more", More, Theme.TextDim);
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
@@ -1637,7 +1637,7 @@ public class InspectorHeader : Control
 /// <summary>A row of status chips (the General tab's Checks).</summary>
 public class ChipRow : Control
 {
-    public List<(string Text, Ui.ChipKind Kind)> Chips = new();
+    public List<(string Text, Gui.Ui.ChipKind Kind)> Chips = new();
 
     public ChipRow()
     {
@@ -1653,8 +1653,8 @@ public class ChipRow : Control
         int x = 0;
         foreach (var (t, k) in Chips)
         {
-            var size = Ui.ChipSize(g, t, Font);
-            Ui.Chip(g, t, k, Font, x + size.Width, Height / 2);
+            var size = Gui.Ui.ChipSize(g, t, Font);
+            Gui.Ui.Chip(g, t, k, Font, x + size.Width, Height / 2);
             x += size.Width + LogicalToDeviceUnits(8);
         }
     }
@@ -1691,7 +1691,7 @@ public class DropZone : Panel
         using (var path = Theme.Round(new Rectangle(1, 1, Width - 3, Height - 3), 10))
             g.DrawPath(pen, path);
         int s = LogicalToDeviceUnits(56);
-        Ui.Icon(g, "disc", new RectangleF((Width - s) / 2f, Height / 2f - LogicalToDeviceUnits(100), s, s), Theme.TextDim, 1.2f);
+        Gui.Ui.Icon(g, "disc", new RectangleF((Width - s) / 2f, Height / 2f - LogicalToDeviceUnits(100), s, s), Theme.TextDim, 1.2f);
         using var big = new Font(Theme.Title.FontFamily, 12.5f, FontStyle.Bold);
         TextRenderer.DrawText(g, Title, big, new Rectangle(0, Height / 2 - LogicalToDeviceUnits(34), Width, big.Height), Theme.Text, TextFormatFlags.HorizontalCenter);
         TextRenderer.DrawText(g, Sub, Font, new Rectangle(0, Height / 2 - LogicalToDeviceUnits(6), Width, Font.Height), Theme.TextDim, TextFormatFlags.HorizontalCenter);
