@@ -806,7 +806,7 @@ public partial class MainForm
     }
 
     /// <summary>"Add Fedora 43", "Rename Strelec"... for the bar (the full text is in Review).</summary>
-    static (string Verb, string Rest) ShortChange(string text)
+    static (string Verb, string Name) ShortChange(string text)
     {
         if (text.Contains("tools partition", StringComparison.OrdinalIgnoreCase))
         {

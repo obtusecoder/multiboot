@@ -546,7 +546,7 @@ public class ChangesBar : Control
     public readonly FlatProgress Progress = new() { Visible = false };
 
     public int Count;
-    public List<(string Verb, string Rest)> Summary = new();
+    public List<(string Verb, string Name)> Summary = new();
     public string Right = "";
     public Color RightColor = Color.Empty;
     public string Empty = "No changes";
