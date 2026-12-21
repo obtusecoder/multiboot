@@ -95,7 +95,7 @@ public partial class MainForm
     // Activity
     readonly StatCard statDone = new("Done"), statLeft = new("Left"), statSpeed = new("Speed"), statTime = new("Elapsed");
     readonly StepList stepList = new() { Dock = DockStyle.Fill };
-    readonly PartitionMap activityMap = new() { Dock = DockStyle.Fill };
+    readonly PartitionMap activityMap = new() { Dock = DockStyle.Top, Height = 40 };
     CommandBar activityNote = null!;
 
     // Settings
@@ -108,6 +108,14 @@ public partial class MainForm
     {
         var lv = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, MultiSelect = true };
         foreach (var (n, w) in cols) lv.Columns.Add(n, w);
+        // The widest column (the name) takes whatever the others leave, so there's never a sideways scrollbar
+        int main = cols.Select((c, i) => (c.Width, i)).Max().i;
+        lv.Resize += (_, _) =>
+        {
+            int others = 0;
+            for (int i = 0; i < lv.Columns.Count; i++) if (i != main) others += lv.Columns[i].Width;
+            lv.Columns[main].Width = Math.Max(80, lv.ClientSize.Width - others - 2);
+        };
         return lv;
     }
 
@@ -124,7 +132,7 @@ public partial class MainForm
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(42)));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, S(14)));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var head = new Label { Text = title, AutoSize = false, Dock = DockStyle.Fill, Font = new Font(Theme.Title.FontFamily, 17f, FontStyle.Bold), TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0) };
+        var head = new Label { Text = title, UseMnemonic = false, AutoSize = false, Dock = DockStyle.Fill, Font = new Font(Theme.Title.FontFamily, 17f, FontStyle.Bold), TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0) };
         bar.Dock = DockStyle.Fill;
         bar.Margin = new Padding(0);
         content.Dock = DockStyle.Fill;
@@ -451,7 +459,7 @@ public partial class MainForm
         main.Controls.Add(searchCard, 1, 0);
         driversMain.Controls.Add(main);
 
-        var msgStack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Location = new Point(0, 0), WrapContents = false };
+        var msgStack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, Dock = DockStyle.Fill, WrapContents = false };
         msgStack.Controls.Add(driversMessageText);
         driversMessageButton.Margin = new Padding(0, 12, 0, 0);
         msgStack.Controls.Add(driversMessageButton);
@@ -578,9 +586,10 @@ public partial class MainForm
         var testFoot = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = false, Padding = new Padding(0, 10, 0, 0) };
         Theme.SetKind(testButton, "danger");
         testFoot.Controls.Add(testButton);
-        testFoot.Controls.Add(new Label { Text = "Writes and reads the whole drive (an hour or more on large drives)", AutoSize = true, ForeColor = Theme.TextDim, Margin = new Padding(10, 9, 3, 0) });
+        testFoot.Controls.Add(new Label { Text = "An hour or more on large drives", AutoSize = true, ForeColor = Theme.TextDim, Margin = new Padding(10, 9, 3, 0) });
         var testWarn = new Label { Text = "This will ERASE your drive.", AutoSize = true, ForeColor = Theme.Danger, Font = Theme.Strong, Dock = DockStyle.Bottom, Padding = new Padding(0, 8, 0, 0) };
-        var testText = new Label { Text = "Tests the size of the drive: checks it really holds its size (fake drives don't) and every part works.", AutoSize = true, MaximumSize = new Size(S(480), 0), Dock = DockStyle.Top };
+        var testText = new Label { Text = "Tests the size of the drive: checks it really holds its size (fake drives don't) and every part works.", AutoSize = true, Dock = DockStyle.Top };
+        test.Resize += (_, _) => testText.MaximumSize = new Size(Math.Max(100, test.ClientSize.Width - test.Padding.Horizontal), 0);
         test.Controls.Add(testTarget);
         test.Controls.Add(Key("Drive"));
         test.Controls.Add(testText);
@@ -639,18 +648,14 @@ public partial class MainForm
         Card Row(string title, string sub, params Control[] right)
         {
             var card = NewCard("");
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var text = new Panel { Dock = DockStyle.Fill };
             var subLabel = new Label { Text = sub, AutoSize = true, ForeColor = Theme.TextDim, Dock = DockStyle.Top, Tag = "sub" };
             text.Controls.Add(subLabel);
             text.Controls.Add(new Label { Text = title, AutoSize = true, Font = Theme.Strong, Dock = DockStyle.Top });
-            grid.Controls.Add(text, 0, 0);
-            var flow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
-            foreach (var r in right) { r.Margin = new Padding(8, 4, 0, 0); flow.Controls.Add(r); }
-            grid.Controls.Add(flow, 1, 0);
-            card.Controls.Add(grid);
+            var flow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Dock = DockStyle.Right, Padding = new Padding(0, S(4), 0, 0) };
+            foreach (var r in right) { r.Margin = new Padding(8, 0, 0, 0); flow.Controls.Add(r); }
+            card.Controls.Add(text);
+            card.Controls.Add(flow);
             return card;
         }
         updatesToggle.Checked = settings.CheckUpdates;
@@ -662,7 +667,7 @@ public partial class MainForm
         var checkNow = new Button { Text = "Check Now", AutoSize = true };
         Theme.SetKind(updateNowButton, "accent");
         var versionCard = Row("Version", "", versionText, checkNow, whatsNew, updateNowButton);
-        versionCard.Controls[0].Controls[0].Controls.OfType<Label>().First(l => (string?)l.Tag == "sub").Visible = false;
+        versionCard.Controls[0].Controls.OfType<Label>().First(l => (string?)l.Tag == "sub").Visible = false;
         list.Controls.Add(versionCard, 0, 3);
         Page("Settings", "Settings", bar, list);
 
@@ -817,6 +822,7 @@ public partial class MainForm
         string[] verbs = { "Add", "Remove", "Replace", "Rename", "Put", "Take", "Start", "Turn", "Saved", "New", "Wait", "Menu", "Erase" };
         string verb = verbs.FirstOrDefault(v => text.StartsWith(v + " ") || text.StartsWith(v + ":")) ?? "";
         string rest = verb.Length > 0 ? text[verb.Length..].TrimStart(' ', ':') : text;
+        if (verb == "Rename" && rest.LastIndexOf(" to ", StringComparison.Ordinal) is int at and > 0) rest = rest[(at + 4)..];
         foreach (var cut in new[] { " with ", " to ", " in folder ", " out of ", " and its", ",", " by default", " (" })
         {
             int i = rest.IndexOf(cut, StringComparison.Ordinal);
@@ -1543,7 +1549,7 @@ public partial class MainForm
     void RefreshSettings()
     {
         versionText.Text = update == null ? $"{UpdateService.CurrentVersion} · Up to date" : $"{UpdateService.CurrentVersion} · {update.Version} is available";
-        versionText.Margin = new Padding(8, 8, 8, 0);
+        versionText.Margin = new Padding(8, 6, 8, 0);
         updateNowButton.Visible = update != null;
         updatesToggle.Checked = settings.CheckUpdates;
     }

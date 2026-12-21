@@ -108,7 +108,7 @@ public class PartitionMap : Control
 
         // Key under the bar
         int kx = 2, ky = 38;
-        foreach (var (kind, label) in new[] { ("boot", "Boot menu"), ("iso", "On stick"), ("new", "Being written"), ("persist", "Ubuntu saved files"), ("tools", "Tools"), ("free", "Free") })
+        foreach (var (kind, label) in new[] { ("boot", "Boot Menu"), ("iso", "ISOs"), ("new", "New"), ("persist", "Saved Files"), ("tools", "Tools"), ("free", "Free") })
         {
             using var brush = new SolidBrush(ColorOf(kind));
             g.FillRectangle(brush, kx, ky + 4, 12, 12);

@@ -335,8 +335,9 @@ public static class Theme
     public static GraphicsPath Round(Rectangle r, int radius)
     {
         var p = new GraphicsPath();
+        radius = Math.Min(radius, Math.Min(r.Width, r.Height) / 2);
         int d = radius * 2;
-        if (r.Width <= d || r.Height <= d) { p.AddRectangle(r); return p; }
+        if (d <= 1) { p.AddRectangle(r); return p; }
         p.AddArc(r.X, r.Y, d, d, 180, 90);
         p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);

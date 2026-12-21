@@ -201,7 +201,7 @@ public class CmdButton : Button
     public override Size GetPreferredSize(Size proposedSize)
     {
         using var g = CreateGraphics();
-        int text = TextRenderer.MeasureText(g, Text, Font).Width;
+        int text = TextRenderer.MeasureText(g, Text, Primary ? Theme.Strong : Font).Width;
         int icon = IconName.Length > 0 ? LogicalToDeviceUnits(16) + LogicalToDeviceUnits(8) : 0;
         return new Size(text + icon + LogicalToDeviceUnits(16), LogicalToDeviceUnits(32));
     }
@@ -239,7 +239,7 @@ public class CmdButton : Button
             x += s + LogicalToDeviceUnits(8);
         }
         var font = Primary ? Theme.Strong : Font;
-        TextRenderer.DrawText(g, Text, font, new Rectangle(x, 0, Width - x, Height), text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine);
+        TextRenderer.DrawText(g, Text, font, new Rectangle(x, 0, Width - x, Height), text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         if (Focused && ShowFocusCues)
         {
             using var fp = new Pen(Theme.Accent, 1.5f);
@@ -461,7 +461,7 @@ public class NavRail : Control
             {
                 var font = on ? Theme.Strong : Font;
                 TextRenderer.DrawText(g, item.Text, font, new Rectangle(r.X + S(46), r.Y, r.Width - S(56), r.Height), Theme.Text,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                 if (!string.IsNullOrEmpty(badge))
                 {
                     var bs = TextRenderer.MeasureText(g, badge, Font, Size.Empty, TextFormatFlags.NoPadding);

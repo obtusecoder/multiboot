@@ -137,6 +137,10 @@ public partial class MainForm
             f.RefreshAll(f.plan.Entries.First(e => e.Id == "u"));
 
             Page("Boot Menu", $"06-boot-menu-{mode}");
+            // Drivers, Check and Copy work on the stick as it is (nothing waiting to apply)
+            var withChanges = f.plan;
+            f.plan = DemoStick(disk);
+            f.RefreshAll(f.plan.Entries.First(e => e.Id == "u"));
             f.searchBox.Text = "thinkpad t14";
             f.resultsList.Items.Clear();
             foreach (var (model, os, size) in new[] { ("ThinkPad T14 Gen 5", "Windows 11 24H2", "1.5 GB"), ("ThinkPad T14 Gen 4", "Windows 11 23H2", "1.4 GB"), ("ThinkPad T14s Gen 5", "Windows 11 24H2", "1.2 GB") })
@@ -148,6 +152,8 @@ public partial class MainForm
             f.lastCheckTime = DateTime.Now.AddDays(-3);
             Page("Check", $"09-check-{mode}");
             Page("Copy & Test", $"10-copy-test-{mode}");
+            f.plan = withChanges;
+            f.RefreshAll(f.plan.Entries.First(e => e.Id == "u"));
 
             // A build in progress
             f.jobTitle = "Applying changes";
