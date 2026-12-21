@@ -109,13 +109,8 @@ public partial class MainForm
         var lv = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, Dock = DockStyle.Fill, MultiSelect = true };
         foreach (var (n, w) in cols) lv.Columns.Add(n, w);
         // The widest column (the name) takes whatever the others leave, so there's never a sideways scrollbar
-        int main = cols.Select((c, i) => (c.Width, i)).Max().i;
-        lv.Resize += (_, _) =>
-        {
-            int others = 0;
-            for (int i = 0; i < lv.Columns.Count; i++) if (i != main) others += lv.Columns[i].Width;
-            lv.Columns[main].Width = Math.Max(80, lv.ClientSize.Width - others - 2);
-        };
+        lv.Tag = cols.Select((c, i) => (c.Width, i)).Max().i;
+        lv.Resize += (_, _) => FitLists(lv.Parent!);
         return lv;
     }
 
@@ -172,8 +167,30 @@ public partial class MainForm
         return c;
     }
 
-    static Label Key(string t) => new() { Text = t, AutoSize = true, ForeColor = Theme.TextDim, Margin = new Padding(0, 8, 0, 3), Dock = DockStyle.Top };
+    static Label Key(string t) => new() { Text = t, AutoSize = true, ForeColor = Theme.TextDim, Padding = new Padding(0, 8, 0, 3), Dock = DockStyle.Top };
     static Label Dim(string t) => new() { Text = t, AutoSize = true, ForeColor = Theme.TextDim, Dock = DockStyle.Top };
+
+    /// <summary>Wraps a label to the width of the card it's in.</summary>
+    static Label Wrap(Label l, Control card)
+    {
+        card.Resize += (_, _) => l.MaximumSize = new Size(Math.Max(100, card.ClientSize.Width - card.Padding.Horizontal), 0);
+        return l;
+    }
+
+    /// <summary>The name column of each list takes the width the others leave (lists on hidden pages miss their resize).</summary>
+    static void FitLists(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is ListView lv && lv.Tag is int main && lv.Columns.Count > main)
+            {
+                int others = 0;
+                for (int i = 0; i < lv.Columns.Count; i++) if (i != main) others += lv.Columns[i].Width;
+                lv.Columns[main].Width = Math.Max(80, lv.ClientSize.Width - others - 2);
+            }
+            FitLists(c);
+        }
+    }
 
     void BuildPages()
     {
@@ -554,7 +571,7 @@ public partial class MainForm
         sb.Controls.Add(secureWarn);
         sb.Controls.Add(secureText);
         var f9 = NewCard("F9 on the Stick", new Padding(0));
-        f9.Controls.Add(Dim("Checks a PC before you start an ISO: Secure Boot, TPM and the disks it can see."));
+        f9.Controls.Add(Wrap(Dim("Checks a PC before you start an ISO: Secure Boot, TPM and the disks it can see."), f9));
         bottom.Controls.Add(sb, 0, 0);
         bottom.Controls.Add(f9, 1, 0);
         var content = Rows((SizeType.Absolute, S(300)), (SizeType.Absolute, S(120)), (SizeType.Percent, 100));
@@ -588,8 +605,7 @@ public partial class MainForm
         testFoot.Controls.Add(testButton);
         testFoot.Controls.Add(new Label { Text = "An hour or more on large drives", AutoSize = true, ForeColor = Theme.TextDim, Margin = new Padding(10, 9, 3, 0) });
         var testWarn = new Label { Text = "This will ERASE your drive.", AutoSize = true, ForeColor = Theme.Danger, Font = Theme.Strong, Dock = DockStyle.Bottom, Padding = new Padding(0, 8, 0, 0) };
-        var testText = new Label { Text = "Tests the size of the drive: checks it really holds its size (fake drives don't) and every part works.", AutoSize = true, Dock = DockStyle.Top };
-        test.Resize += (_, _) => testText.MaximumSize = new Size(Math.Max(100, test.ClientSize.Width - test.Padding.Horizontal), 0);
+        var testText = Wrap(new Label { Text = "Tests the size of the drive: checks it really holds its size (fake drives don't) and every part works.", AutoSize = true, Dock = DockStyle.Top }, test);
         test.Controls.Add(testTarget);
         test.Controls.Add(Key("Drive"));
         test.Controls.Add(testText);
@@ -1054,7 +1070,7 @@ public partial class MainForm
                 col.Controls.Add(folderBox);
 
                 col.Controls.Add(K("Checks"));
-                var chips = new ChipRow();
+                var chips = new ChipRow { Width = width };
                 var hash = iso?.HashStatus ?? e.Existing!.HashStatus;
                 chips.Chips.Add(hash switch
                 {

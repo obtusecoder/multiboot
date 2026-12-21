@@ -36,7 +36,8 @@ public class ConfirmErase : Form
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        var body = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(20, 18, 20, 12), Dock = DockStyle.Top };
+        var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Location = new Point(0, 0), Margin = new Padding(0), Padding = new Padding(0) };
+        var body = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Padding = new Padding(20, 18, 20, 12), Margin = new Padding(0), Dock = DockStyle.Fill };
         body.Controls.Add(new Label { Text = $"{action} {disk.Name} ({word} GB)?", AutoSize = true, MaximumSize = new Size(440, 0), Font = Theme.Title, Margin = new Padding(0, 0, 0, 8) });
         body.Controls.Add(new Label { Text = $"Everything on Disk {disk.Number} will be deleted. This can't be undone.", AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(0, 0, 0, 6) });
         if (!string.IsNullOrEmpty(details))
@@ -45,18 +46,20 @@ public class ConfirmErase : Form
         var box = new TextBox { Width = 440 };
         body.Controls.Add(box);
 
-        var foot = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(20, 10, 20, 14), WrapContents = false };
+        var foot = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Padding = new Padding(20, 10, 20, 14), Margin = new Padding(0), WrapContents = false };
         var go = new Button { Text = action.Split(' ')[0], AutoSize = true, Enabled = false };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         foot.Controls.AddRange(new Control[] { go, cancel });
-        Controls.Add(foot);
-        Controls.Add(body);
+        root.Controls.Add(body, 0, 0);
+        root.Controls.Add(foot, 0, 1);
+        Controls.Add(root);
         CancelButton = cancel;
         Theme.ApplyWindow(this);
         Theme.SetKind(go, "danger");
         foot.BackColor = Theme.Bg;
         body.BackColor = Theme.Surface;
-        BackColor = Theme.Surface;
+        root.BackColor = Theme.Bg;
+        BackColor = Theme.Bg;
 
         box.TextChanged += (_, _) => go.Enabled = box.Text.Trim().TrimEnd('g', 'G', 'b', 'B', ' ') == word;
         box.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && go.Enabled) { e.SuppressKeyPress = true; go.PerformClick(); } };

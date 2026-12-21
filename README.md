@@ -12,8 +12,8 @@ ISOs you change are written; everything else on the stick is left alone.
 
 Run `BootHop.exe` (it asks for admin rights) and pick the USB drive.
 
-- **Blank drive (or not a BootHop stick):** add ISOs and click **Build USB**. The whole drive is erased.
-- **Existing BootHop stick:** its ISOs are listed. Change what you need and click **Apply changes**.
+- **Blank drive (or not a BootHop stick):** add ISOs and click **Build** (type the drive's size to confirm). The whole drive is erased.
+- **Existing BootHop stick:** its ISOs are listed. Change what you need and click **Apply**.
   **Erase and start again** builds a new stick instead.
   **Update boot menu** rewrites only the stick's boot partition (boot files, menu and its look) with
   the current version's, without touching any ISO: the quick way to give an existing stick fixes to
@@ -62,7 +62,7 @@ other PCs, set AutoPlay for removable drives to "Take no action".
 
 ### Windows setup and drivers
 
-For a Windows installer you're adding or replacing, **Windows setup...** sets up:
+For a Windows installer you're adding or replacing, its **Setup**, **Drivers** and **Run After** tabs (ISOs page) set up:
 
 - **Automatic setup**: local account (no Microsoft account or internet needed), optional account name
   (created as an administrator with no password; Windows asks for a new password at the first sign-in,
@@ -76,6 +76,16 @@ Both go inside that ISO's own Setup image (`sources\boot.wim`, changed with DISM
 root of the stick: Windows Setup searches every drive's root for an answer file, so a root-level one
 would also be used by other Windows installers on the same stick.
 
+### Driver packs
+
+The **Drivers** page keeps driver packs on the stick's tools partition, used by every Windows installer on it.
+Search the Dell, HP and Lenovo catalogs by model and add packs (downloaded from the maker and checked against
+its published checksum), or remove them; then **Apply Driver Changes**. For every PC: Intel storage drivers
+(RST/VMD, so Setup can see the disk) and a Windows Update search for missing drivers after install. During
+Setup the PC's model is matched to a pack and it's installed; without a match Windows' own drivers are used.
+A Windows installer's **Drivers** tab can turn this step on always, never, or automatically (only when the
+stick has packs).
+
 ### Check stick
 
 **Check stick** reads every file on the stick back (bypassing Windows' cache) and compares it with the
@@ -85,27 +95,41 @@ same ISO to enable checking it.
 
 ### The window
 
-- The **banner** under the drive picker says whether the drive is a **new stick** (amber: everything
-  on it is erased when you build) or an **existing BootHop stick** (green: only your changes are
-  written). The main button matches: **Erase and build** or **Apply N changes**.
-- **ISOs in the boot menu**: the list, in menu order. Drag ISO files onto the window to add them,
-  drag rows to reorder. **Selected ISO** shows only the options that apply to it.
-- **Changes to apply** lists everything you've changed, each with its own **Undo**.
-- **Boot menu** sets the title, default and countdown, with a preview of the menu.
-- The **toolbar** has the whole-stick jobs. The **partition map** is clickable.
-- **Show details** opens the log (it opens by itself if something fails).
-- Shortcuts: Ctrl+O add, Delete remove, F2 rename, Ctrl+Up/Down move, F5 look for drives.
-  Plugging a USB drive in or out is noticed by itself.
+A menu down the left and one page at a time on the right. **☰** at the top of the menu shrinks it to icons
+(hover an icon for its name); the choice is remembered. Under it, the **drive card** shows the USB drive and
+whether it's a BootHop stick: click it to pick another drive.
+
+- **Stick**: space used (ring), the health of each ISO (last check, newer versions), and a clickable map of
+  the stick. Check, Update Boot Menu, Newer, Report and Erase.
+- **ISOs**: the ISOs in boot menu order, grouped by folder, each with a status (Ready, New, Replace,
+  No Secure Boot; hover it for what it means). Drag ISO files onto the window to add them, drag cards to
+  reorder. The selected ISO's options are on the right in tabs: General, Saved Files and ISO, or for a
+  Windows installer Setup, Drivers, Editions and Run After. A new, empty stick shows a place to drop ISOs.
+- **Boot Menu**: a preview of the menu; drag lines to reorder, double-click to rename. Title, default and countdown.
+- **Drivers**: the stick's driver packs (see Driver packs above).
+- **Tools**: the tools partition's size and what's on it.
+- **Check**: the last check of each ISO, and which ISOs don't support Secure Boot.
+- **Copy & Test**: copy the stick to another drive, or test a drive's real size.
+- **Activity**: what's running, step by step, with speed and time left.
+- **Settings**: updates, theme (Windows, light or dark), logs and version.
+
+The **bar along the bottom** of every page lists the changes waiting (**Review** shows them all, each with
+its own **Undo**), the free space after them, **Log** and **Apply** (**Build** for a new stick). While
+something runs it shows progress and **Stop**. Anything that erases a whole drive (building a new stick,
+Copy, Test Drive) asks you to type the drive's size first.
+
+Shortcuts: Ctrl+O add, Delete remove, F2 rename, Ctrl+Up/Down move, F5 look for drives.
+Plugging a USB drive in or out is noticed by itself.
 
 ### Tools partition
 
-**Tools partition...** adds an optional exFAT partition (label **TOOLS**) at the end of the stick for
+The **Tools** page adds an optional exFAT partition (label **TOOLS**) at the end of the stick for
 your own files: portable tools, drivers, documents. It keeps its drive letter, so it shows in Explorer;
-the ISOs never use its space. Pick the size with the slider (or none at all); the window shows the
-stick before and after and how much room is left for ISOs.
+the ISOs never use its space. Pick the size with the slider (or none at all); the page shows how much
+room is left for ISOs and what's on it now.
 
-The bar under the menu options is a map of the stick as it will be after your changes (boot menu,
-ISOs, ones being written, tools, free space). Hover a block for its name and size.
+The map on the Stick page shows the stick as it will be after your changes (boot menu, ISOs, new ones,
+saved files, tools, free space). Hover a block for its name and size; click it to open it.
 
 Resizing it later: the files on it are copied to this PC and checked, the partition is remade at the
 new size at the end of the stick, and the files are copied back and checked. Nothing else on the stick
@@ -155,25 +179,25 @@ press Esc so nothing loaded by the check gets started.
 
 ### Folders
 
-**Folder...** puts the selected ISO in a boot menu folder you name (e.g. Windows, Client tools).
+**New Folder** (ISOs page) puts the selected ISO in a boot menu folder you name (e.g. Windows, Client tools).
 Esc goes back to the main menu.
 
 ### Test drive
 
-**Test drive...** erases the selected USB drive, writes test data across all of it and reads it back,
+**Test Drive** (Copy & Test page) erases the USB drive you pick, writes test data across all of it and reads it back,
 to catch fake-capacity or failing drives before you trust them (like H2testw). It shows write and
 read speeds. The drive is left empty.
 
 ### Copy to another stick
 
-**Copy to another stick...** makes another USB drive an exact copy: boot menu, ISOs, tools files and
+**Copy Stick** (Copy & Test page) makes another USB drive an exact copy: boot menu, ISOs, tools files and
 Ubuntu's saved files, all read back to check them. If it doesn't fit, untick ISOs to leave out.
 
 ### Checksums, newer ISOs and unfinished builds
 
 For Ubuntu (and flavours), Linux Mint, Fedora and Debian ISOs with no checksum file next to them,
 the published SHA-256 is looked up on the official download site. When a stick is opened, newer
-releases of those ISOs are looked for; **Newer ISOs...** downloads one, checks it and sets it to
+releases of those ISOs are looked for; **Newer** downloads one, checks it and sets it to
 replace the old one. (The checksum lists themselves aren't signature-checked.)
 
 If a build fails or is cancelled, opening the stick again offers to continue with the same ISOs and
@@ -181,14 +205,14 @@ choices (kept in the registry, not on the stick).
 
 ### Windows profiles and post-install files
 
-In **Windows setup...**, **Save as profile...** keeps a set of choices by name (e.g. per client) in the
-registry on this PC; pick it for the next installer. **After Windows installs, run your own files**
+In a Windows installer's **Setup** tab, **Save** keeps a set of choices by name (e.g. per client) in the
+registry on this PC; pick it for the next installer. The **Run After** tab
 copies a folder into that installer (`sources\$OEM$\$1`, which Setup copies to
 `C:\BootHop\PostInstall`) and runs the chosen file at the first sign-in; output goes to `run.log`.
 
 ### Report and diagnostics
 
-**Report** saves a printable page of the stick next to the .exe and opens it. **Help > Copy diagnostics**
+**Report** saves a printable page of the stick next to the .exe and opens it. **Help > Copy Diagnostics**
 copies versions, the drive's layout, the stick's contents and the last log to the clipboard.
 
 ### Logs

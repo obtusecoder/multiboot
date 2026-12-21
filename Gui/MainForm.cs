@@ -184,6 +184,8 @@ public partial class MainForm : Form
         rail.Active = key;
         foreach (var (k, p) in pages) p.Visible = k == key;
         pages[key].BringToFront();
+        pages[key].PerformLayout();
+        FitLists(pages[key]);
         RefreshPage(key);
     }
 
