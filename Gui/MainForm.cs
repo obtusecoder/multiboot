@@ -568,6 +568,7 @@ public partial class MainForm : Form
             return;
         }
 
+        if (plan?.Disk.Number != disk.Number) lastCheck = null;   // results of a check belong to that stick
         SetBusy(true);
         try
         {
@@ -581,6 +582,7 @@ public partial class MainForm : Form
                 stick = await Task.Run(() => StickStore.TryOpen(disk.Number));
             }
             plan = stick != null ? StickPlan.FromStick(disk, stick) : StickPlan.NewStick(disk);
+            if (plan.Fresh && currentPage == "Stick") ShowPage("ISOs");   // a blank drive: start with adding ISOs
             driverStore = null;   // read again when the Drivers page is opened
             toolsContents = null;
             Log(stick != null
@@ -1108,7 +1110,9 @@ public partial class MainForm : Form
 
     void SetProgress(int p)
     {
-        progressValue = Math.Clamp(p, 0, 100);
+        p = Math.Clamp(p, 0, 100);
+        if (p == progressValue && changesBar.Progress.Value == p) return;
+        progressValue = p;
         changesBar.Progress.Value = progressValue;
         rail.Badges["Activity"] = cancelSource != null || checkingStick ? $"{progressValue}%" : "";
         rail.Invalidate();

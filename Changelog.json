@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.0.0",
+    "date": "2026-12-21",
+    "changes": [
+      "New look: a menu down the left with a page for each job (Stick, ISOs, Boot Menu, Drivers, Tools, Check, Copy & Test, Activity, Settings). The menu never moves, and ☰ shrinks it to icons (remembered).",
+      "The drive card at the top of the menu shows the USB drive and its state; click it to pick another drive.",
+      "Stick page: a ring showing how the space is used, each ISO's last check and newer versions, and the clickable map of the stick.",
+      "ISOs page: ISOs as cards in boot menu order, grouped by folder, each with a short status (Ready, New, Replace, No Secure Boot; hover for what it means). Drag cards to reorder.",
+      "The Windows setup window is now tabs on the ISOs page: Setup, Drivers, Editions and Run After. Changes are kept straight away.",
+      "Boot Menu page: a large preview of the menu; drag lines to reorder and double-click to rename.",
+      "Driver packs, the tools partition, checking, copying and testing each have their own page instead of a pop-up window.",
+      "Activity page: what's running, step by step, with progress, speed and time left.",
+      "The bar along the bottom of every page shows the changes waiting (Review lists them, each with Undo), free space, Log and Apply. While something runs it shows progress and Stop.",
+      "Building a new stick, copying a stick and testing a drive ask you to type the drive's size first, so a drive can't be erased by accident.",
+      "Settings page: check for updates, theme (follow Windows, light or dark), logs and version. An available update shows at the bottom of the menu.",
+      "Shorter labels everywhere, and icons drawn the same on every PC."
+    ]
+  },
+  {
     "version": "0.9.4",
     "date": "2026-12-17",
     "changes": [

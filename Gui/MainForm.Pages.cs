@@ -97,6 +97,7 @@ public partial class MainForm
     readonly StepList stepList = new() { Dock = DockStyle.Fill };
     readonly PartitionMap activityMap = new() { Dock = DockStyle.Top, Height = 40 };
     CommandBar activityNote = null!;
+    readonly System.Diagnostics.Stopwatch activityDrawn = new();
 
     // Settings
     readonly ToggleSwitch updatesToggle = new();
@@ -182,11 +183,18 @@ public partial class MainForm
     {
         foreach (Control c in root.Controls)
         {
-            if (c is ListView lv && lv.Tag is int main && lv.Columns.Count > main)
+            if (c is ListView lv && lv.Tag is int main && lv.Columns.Count > main && lv.ClientSize.Width > 0)
             {
-                int others = 0;
-                for (int i = 0; i < lv.Columns.Count; i++) if (i != main) others += lv.Columns[i].Width;
-                lv.Columns[main].Width = Math.Max(80, lv.ClientSize.Width - others - 2);
+                // The other columns keep their widths unless that would leave the name too narrow; then all shrink together
+                if (lv.Columns[0].Tag is not int[] wanted)
+                    lv.Columns[0].Tag = wanted = lv.Columns.Cast<ColumnHeader>().Select(h => h.Width).ToArray();
+                int avail = lv.ClientSize.Width - 2;
+                int others = wanted.Where((w, i) => i != main).Sum();
+                double scale = others > 0 && avail - others < wanted[main] * 0.6 ? Math.Max(0.4, (avail - wanted[main] * 0.6) / others) : 1;
+                int used = 0;
+                for (int i = 0; i < lv.Columns.Count; i++)
+                    if (i != main) { lv.Columns[i].Width = (int)(wanted[i] * scale); used += lv.Columns[i].Width; }
+                lv.Columns[main].Width = Math.Max(60, avail - used);
             }
             FitLists(c);
         }
@@ -868,7 +876,12 @@ public partial class MainForm
             case "Tools": RefreshTools(); break;
             case "Check": RefreshCheck(); break;
             case "Copy & Test": RefreshCopyTest(); break;
-            case "Activity": RefreshActivity(); break;
+            case "Activity":
+                // Jobs report often: a few redraws a second is plenty (the 1 second timer keeps the clocks moving)
+                if (cancelSource != null && activityDrawn.IsRunning && activityDrawn.ElapsedMilliseconds < 250) break;
+                activityDrawn.Restart();
+                RefreshActivity();
+                break;
             case "Settings": RefreshSettings(); break;
         }
     }
