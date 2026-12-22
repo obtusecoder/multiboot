@@ -59,9 +59,9 @@ public static class DriverPacks
     public const string ScriptName = "mbusb-drivers.cmd";
 
     /// <summary>Intel RST/VMD for 12th to 15th Gen (Intel's download, checked against Intel's published SHA-512).</summary>
-    public const string RstVersion = "20.4.0.1006";
+    public const string RstVersion = "20.4.0.1009";
     public const string RstUrl = "https://downloadmirror.intel.com/930430/SetupRST.exe";
-    public const string RstSha512 = "463ec84e25261bf64726d4b7933f637d9a9f2737867244fde801a111779a9a082daf160c2c5769bd8156546803956e8bc42fb3330055427a9ce7c27e80765cd4";
+    public const string RstSha512 = "01170457af548a04c0bb4dbec04a9cbbd95d313205b0ffb4d72e8d354312d5399cba835b812611803b7091ffbf7e02acd0c4cb6216a3182c47eab15474977b1b";
 
     public static string StoreRoot(string toolsRoot) => Path.Combine(toolsRoot, Folder);
 
