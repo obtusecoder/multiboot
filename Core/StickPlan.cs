@@ -23,7 +23,10 @@ public class PlanEntry
 
     public string StatusText => IsNew ? "New" : IsReplace ? "Replace" : "On stick";
     public SecureBootStatus SecureBoot => NewIso?.SecureBoot ?? Existing!.SecureBoot;
-    public string SecureBootText => SecureBoot switch
+    /// <summary>A DOS disk image: starts in legacy BIOS mode only.</summary>
+    public bool WholeImage => NewIso?.WholeImage ?? Existing!.WholeImage;
+    public bool LegacyImage => NewIso?.LegacyImage ?? Existing!.LegacyImage;
+    public string SecureBootText => LegacyImage ? "legacy BIOS only" : SecureBoot switch
     {
         SecureBootStatus.NeedsOff => "needs Secure Boot off",
         SecureBootStatus.Signed => "Secure Boot OK",

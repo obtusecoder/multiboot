@@ -1,9 +1,10 @@
 # BootHop
 
-(Called BootHop before 0.9.0.)
+(Called MultiBootUSB before 0.9.0.)
 
 Puts several ISOs on one USB stick, each on its own partition, with a boot menu to pick one.
-UEFI only. Secure Boot can stay switched on: every step of the boot is signed.
+Starts on UEFI PCs, where Secure Boot can stay switched on (every step of the boot is signed), and on old-style
+BIOS (legacy, CSM) PCs. The menu says which entries can't start on the PC it's running on.
 
 A stick can be opened again later to add, remove, replace, rename or reorder ISOs. Only the
 ISOs you change are written; everything else on the stick is left alone.
@@ -82,8 +83,25 @@ would also be used by other Windows installers on the same stick.
 copies the files of the image's EFI system partition (the one with EFI\BOOT\BOOTX64.EFI) onto the stick,
 and the boot menu starts it like any other UEFI tool. A .img or .bin that's really a CD image is treated as
 an ISO. Only the EFI partition is used, so images that need their other partitions (most full Linux disk
-images) won't start. DOS floppy images (BIOS updates) can't be added: they need old-style BIOS boot, and
-BootHop sticks start in UEFI mode only.
+images) won't start.
+
+DOS images (a BIOS update floppy, or a small bootable DOS disk up to 512 MB) can be added too. The whole
+image goes on the stick and starts from memory, as drive A: or C:, in legacy BIOS mode only.
+
+### Legacy BIOS boot
+
+Every stick BootHop writes also starts in legacy BIOS mode; for a stick made before 1.1.0, use
+**Update Boot Menu**. Nothing about UEFI boot or the partitions changes: the BIOS loader goes in unused space at
+the start of the drive.
+
+| | UEFI | Legacy BIOS |
+|---|---|---|
+| Ubuntu-type ISOs, and ISOs kept whole (Kali) | Yes | Yes |
+| Windows, WinPE, MemTest86 and other EFI tools | Yes | No |
+| DOS images | No | Yes |
+
+An entry that can't start is still in the menu, with the reason after its name: "(UEFI only)", "(legacy BIOS only)"
+or "(needs Secure Boot off)". F9 lists the same for every entry.
 
 ### Driver packs
 
@@ -312,7 +330,8 @@ The result is a single self-contained `out\BootHop.exe`; the target PC needs not
 
 ## Limits
 
-- UEFI only (no Legacy BIOS).
+- Windows and other EFI tools start in UEFI mode only, and DOS images in legacy BIOS mode only.
+- Some old BIOSes won't start a drive with a GPT partition table, which BootHop sticks have.
 - Each ISO must have `EFI\BOOT\BOOTX64.EFI`, and no file over 4 GB apart from Windows' `install.wim`.
 - Each ISO partition must be under 32 GB (Windows can't format larger FAT32 volumes).
 - Up to 20 ISOs.
@@ -330,5 +349,13 @@ From Ubuntu 26.04 packages, unmodified:
 | grubx64.efi | grub-efi-amd64-signed 2.14-2ubuntu1 (`grubx64.efi.signed`) | 33e1d46cb68e41a293c767750078bbdb857ad7c1197a2206dea737bc9ccb8dbf |
 | mmx64.efi | shim-signed 1.59+15.8-0ubuntu2 | 5f9fc41db3dfe3b581fc20cae696af82c5ca21e96071ec9c4c28ee4a15f989d8 |
 
-shim is BSD-licensed; GRUB is GPLv3. Their source code is available from Ubuntu
-(`apt-get source shim grub2`) or https://launchpad.net/ubuntu/+source/grub2.
+For legacy BIOS boot (`BootFiles/legacy`, made by `build.sh` there):
+
+| File | From |
+|---|---|
+| boot.img, ascii.pf2 | grub-pc-bin and grub-common 2.12-1ubuntu7.3, unmodified |
+| core.img | GRUB's own modules from grub-pc-bin 2.12-1ubuntu7.3, put together by grub-mkimage |
+| memdisk | syslinux-common 6.04~git20190206.bf6db5b4+dfsg1-3ubuntu3, unmodified |
+
+shim is BSD-licensed; GRUB is GPLv3; memdisk (Syslinux) is GPLv2. Their source code is available from Ubuntu
+(`apt-get source shim grub2 syslinux`) or https://launchpad.net/ubuntu/+source/grub2.

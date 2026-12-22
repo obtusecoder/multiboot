@@ -1091,13 +1091,13 @@ public partial class MainForm
                     HashStatus.Mismatch => ("SHA-256 Mismatch", Gui.Ui.ChipKind.Danger),
                     _ => ("SHA-256 Not Checked", Gui.Ui.ChipKind.Plain),
                 });
-                chips.Chips.Add(e.SecureBoot switch
+                chips.Chips.Add(e.LegacyImage ? ("Legacy BIOS Only", Gui.Ui.ChipKind.Warn) : e.SecureBoot switch
                 {
                     SecureBootStatus.Signed => ("Secure Boot ✓", Gui.Ui.ChipKind.Ok),
                     SecureBootStatus.NeedsOff => ("No Secure Boot", Gui.Ui.ChipKind.Warn),
                     _ => ("Secure Boot Unknown", Gui.Ui.ChipKind.Plain),
                 });
-                tips.SetToolTip(chips, e.SecureBoot == SecureBootStatus.NeedsOff ? $"{GrubConfig.CleanName(e.MenuName)} does not support Secure Boot" : "");
+                tips.SetToolTip(chips, e.LegacyImage ? $"{GrubConfig.CleanName(e.MenuName)} starts only on PCs in legacy BIOS (CSM) mode" : e.SecureBoot == SecureBootStatus.NeedsOff ? $"{GrubConfig.CleanName(e.MenuName)} does not support Secure Boot" : "");
                 col.Controls.Add(chips);
 
                 var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 14, 0, 0), MaximumSize = new Size(width, 0) };
@@ -1132,7 +1132,7 @@ public partial class MainForm
                 break;
             case "ISO":
             {
-                string type = iso?.TypeText ?? (e.Existing!.IsWindows ? "Windows" : e.Existing.WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : e.Casper != null ? "Ubuntu-type live system" : "Other (UEFI)");
+                string type = iso?.TypeText ?? (e.LegacyImage ? (e.Existing!.LegacyFloppy ? "DOS floppy image" : "DOS disk image") : e.Existing!.IsWindows ? "Windows" : e.Existing.WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : e.Casper != null ? "Ubuntu-type live system" : "Other (UEFI)");
                 col.Controls.Add(K("File"));
                 col.Controls.Add(Line(e.IsReplace ? $"{e.Existing!.IsoFileName}  →  {Path.GetFileName(iso!.Path)}" : Path.GetFileName(e.FileText)));
                 col.Controls.Add(K("Type"));
@@ -1152,6 +1152,10 @@ public partial class MainForm
                     set.Margin = new Padding(0, 4, 0, 0);
                     col.Controls.Add(set);
                 }
+                col.Controls.Add(K("Starts On"));
+                col.Controls.Add(Line(e.LegacyImage ? "Legacy BIOS PCs only. On a UEFI PC the stick's menu says so on its line."
+                    : e.WholeImage || e.Casper != null ? "UEFI and legacy BIOS PCs" : "UEFI PCs only. On a legacy BIOS PC the stick's menu says so on its line."));
+                if (e.LegacyImage) break;
                 col.Controls.Add(K("Secure Boot"));
                 col.Controls.Add(Line(e.SecureBoot switch
                 {
@@ -1483,12 +1487,13 @@ public partial class MainForm
         checkList.EndUpdate();
         checkCard.Invalidate();
 
-        var entries = plan.Entries;
+        var entries = plan.Entries.Where(e => !e.LegacyImage).ToList();   // DOS images don't use Secure Boot
         int ok = entries.Count(e => e.SecureBoot == SecureBootStatus.Signed);
         var off = entries.Where(e => e.SecureBoot == SecureBootStatus.NeedsOff).Select(e => GrubConfig.CleanName(e.MenuName)).ToList();
         int unknown = entries.Count - ok - off.Count;
         secureText.Text = entries.Count == 0 ? "No ISOs yet." : $"{ok} of {entries.Count} OK" + (unknown > 0 ? $" · {unknown} not known (older versions)" : "");
-        secureWarn.Text = string.Join("\n", off.Select(n => $"{n} does not support Secure Boot"));
+        secureWarn.Text = string.Join("\n", off.Select(n => $"{n} does not support Secure Boot")
+            .Concat(plan.Entries.Where(e => e.LegacyImage).Select(e => $"{GrubConfig.CleanName(e.MenuName)} starts only in legacy BIOS mode")));
         secureWarn.ForeColor = Theme.WarnIcon;
     }
 

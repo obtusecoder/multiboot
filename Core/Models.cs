@@ -157,7 +157,10 @@ public class IsoImage
 
     /// <summary>A disk image (.img, .bin, .vhd, .vhdx): its EFI partition's files are used (see DiskImage).</summary>
     public bool IsDiskImage { get; set; }
-    public string TypeText => IsDiskImage ? "Disk image (UEFI)" : IsWindows ? "Windows" : WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
+    /// <summary>A DOS disk image (floppy or small hard disk) with no UEFI boot files: starts in legacy BIOS mode only.</summary>
+    public bool LegacyImage { get; set; }
+    public bool LegacyFloppy { get; set; }
+    public string TypeText => LegacyImage ? (LegacyFloppy ? "DOS floppy image (legacy BIOS only)" : "DOS disk image (legacy BIOS only)") : IsDiskImage ? "Disk image (UEFI)" : IsWindows ? "Windows" : WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
 }
 
 /// <summary>
@@ -186,6 +189,9 @@ public class StickManifest
     /// <summary>When Check stick last ran on the whole stick, and whether everything matched.</summary>
     public DateTime? LastCheckUtc { get; set; }
     public bool? LastCheckOk { get; set; }
+
+    /// <summary>The stick also starts on PCs in legacy BIOS mode (1.1.0 and later; see LegacyBoot).</summary>
+    public bool LegacyBoot { get; set; }
 
     /// <summary>In boot menu order.</summary>
     public List<StickEntry> Entries { get; set; } = new();
@@ -248,6 +254,10 @@ public class StickEntry
 
     /// <summary>Whether it can start with Secure Boot on (Unknown on entries written before 0.7.4).</summary>
     public SecureBootStatus SecureBoot { get; set; }
+
+    /// <summary>A DOS disk image, started from memory in legacy BIOS mode (see DiskImage); floppy or hard disk.</summary>
+    public bool LegacyImage { get; set; }
+    public bool LegacyFloppy { get; set; }
 
     /// <summary>Written as the whole ISO image (see IsoImage.WholeImage): no files, no FAT32.</summary>
     public bool WholeImage { get; set; }

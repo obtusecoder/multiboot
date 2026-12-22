@@ -78,11 +78,22 @@ public static class DiskImage
         using var src = Open(path);
         if (IsRawCdImage(src.Stream))
             throw new InvalidOperationException($"{Path.GetFileName(path)} is a CD image with raw sectors (the .bin of a .bin/.cue pair). Convert it to an .iso first.");
-        var (fat, others) = FindEfiPartition(src.Stream, Path.GetFileName(path));
+        FatVolume? fat;
+        int others = 0;
+        var legacy = LegacyKind(src.Stream);
+        if (legacy != null) fat = null;
+        else (fat, others) = FindEfiPartition(src.Stream, Path.GetFileName(path));
         Directory.CreateDirectory(folder);
         try
         {
-            fat.ExtractTo(folder);
+            if (fat != null) fat.ExtractTo(folder);
+            else
+            {
+                // A DOS image goes on the stick as one file, started from memory
+                using var o = File.Create(Path.Combine(folder, LegacyFile));
+                src.Stream.Position = 0;
+                src.Stream.CopyTo(o);
+            }
         }
         catch
         {
@@ -92,8 +103,8 @@ public static class DiskImage
         if (others > 0)
             log?.Invoke($"    {Path.GetFileName(path)} has {others} other partition(s) besides its EFI one; only the EFI partition is used " +
                         "(enough for tools like MemTest86; an image that needs the others won't start).");
-        File.WriteAllText(done, fat.Label);
-        return (folder + Path.DirectorySeparatorChar, fat.Label);
+        File.WriteAllText(done, fat?.Label ?? "");
+        return (folder + Path.DirectorySeparatorChar, fat?.Label ?? "");
     }
 
     /// <summary>Removes the copied-out files (after the image was checked or written).</summary>
@@ -151,6 +162,37 @@ throw 'The virtual disk attached but Windows did not show it as a disk.'").Trim(
         return new Source { Stream = File.OpenRead(path) };
     }
 
+    // ---------------------------------------------------------------- DOS images (legacy BIOS boot)
+
+    /// <summary>Name of a DOS image on its partition of the stick.</summary>
+    public const string LegacyFile = "dosimage.img";
+    const long LargestFloppy = 2880 * 1024, LargestLegacyDisk = 512L << 20;   // the whole image is loaded into memory
+
+    /// <summary>
+    /// "floppy" or "harddisk" for a DOS image that starts in legacy BIOS mode: it has a boot sector but no UEFI
+    /// boot files, and is a floppy, or a small disk whose partitions are all FAT. Null for anything else.
+    /// </summary>
+    public static string? LegacyKind(Stream s)
+    {
+        if (s.Length < 512 || s.Length > LargestLegacyDisk) return null;
+        var b = new byte[512];
+        s.Position = 0;
+        s.ReadExactly(b);
+        if (b[510] != 0x55 || b[511] != 0xAA) return null;
+        var parts = Partitions(s);
+        if (parts.Any(p => FatVolume.TryOpen(s, p.Offset, p.Length)?.Find("EFI/BOOT/BOOTX64.EFI") != null)) return null;
+        if (s.Length <= LargestFloppy && s.Length >= 160 * 1024 && (LooksLikeFatBootSector(b) || parts.All(p => p.Offset == 0))) return "floppy";
+        bool dos = parts.Count > 0 && parts.All(p => p.Offset > 0 && FatVolume.TryOpen(s, p.Offset, p.Length) != null)
+                   && b.Take(440).Any(x => x != 0) && Enumerable.Range(0, 4).Any(i => b[446 + i * 16] == 0x80);
+        return dos ? "harddisk" : null;
+    }
+
+    public static string? LegacyKind(string path)
+    {
+        using var s = Open(path);
+        return LegacyKind(s.Stream);
+    }
+
     // ---------------------------------------------------------------- partitions
 
     static readonly Guid EspType = new("C12A7328-F81F-11D2-BA4B-00A0C93EC93B");
@@ -172,8 +214,8 @@ throw 'The virtual disk attached but Windows did not show it as a disk.'").Trim(
                 return (fat, parts.Count(p => p.Offset != offset && p.Length > 4L << 20));
         }
         if (floppy || anyFat && parts.Count == 1 && parts[0].Length <= 3L << 20)
-            throw new InvalidOperationException($"{name} is a DOS (floppy) disk image. It needs a PC that starts in old-style BIOS mode, " +
-                                                "and BootHop sticks start in UEFI mode only, so it can't be added.");
+            throw new InvalidOperationException($"{name} is a floppy image without a boot sector, so it can't be started. " +
+                                                "Copy its files to the tools partition if you only need the files.");
         throw new InvalidOperationException($"{name} has no UEFI boot file (EFI\\BOOT\\BOOTX64.EFI on a FAT partition), so it can't boot on UEFI." +
                                             (anyFat ? "" : " No FAT partition was found in it."));
     }

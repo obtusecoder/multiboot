@@ -143,6 +143,7 @@ public partial class Applier
             Next("Updating the boot menu", "writing the menu");
             Step("Writing the boot menu");
             var manifest = Clone(stick.Manifest);
+            WriteLegacyBoot(disk.Number, manifest);
             SaveMenu(bootRoot, manifest, plan, done);
 
             Next("Updating the boot menu", "hiding the stick's partitions from Explorer again");
@@ -204,6 +205,13 @@ public partial class Applier
             results.Add(missing.Count == 0
                 ? new CheckLine("Boot menu", "Boot files present", true)
                 : new CheckLine("Boot menu", $"Missing: {string.Join(", ", missing)}. Use Update boot menu.", false));
+
+            if (stick.Manifest.LegacyBoot)
+            {
+                bool legacy = LegacyBoot.IsInstalled(disk.Number);
+                results.Add(new CheckLine("Legacy BIOS boot", legacy ? "Present"
+                    : "Missing, or from another version: legacy PCs may not start the stick. Use Update Boot Menu.", legacy));
+            }
 
             // Work out how much there is to read, for the progress bar
             var lists = new List<(StickEntry Entry, string Root, List<WrittenFile> Files)>();
@@ -479,6 +487,7 @@ public partial class Applier
             Step("Writing the boot menu...");
             SetActivity("Writing the boot menu", false);
             WriteBootFiles(bootRoot);
+            WriteLegacyBoot(disk, manifest);
             SaveMenu(bootRoot, manifest, plan, done);
             Progress?.Invoke(100);
             statusWork = statusTotal;
@@ -971,6 +980,8 @@ public partial class Applier
                 Editions = iso.NeedsEsdConvert ? iso.KeptEditions.Select(k => k.Name).ToList() : new(),
                 SetupSummary = iso.IsWindows ? iso.Setup.Summary : "",
                 DriverHooks = newBootWim != null && iso.Setup.UseDriverPacks,
+                LegacyImage = iso.LegacyImage,
+                LegacyFloppy = iso.LegacyFloppy,
                 OriginalLabel = iso.VolumeLabel,
                 FatLabel = label,
                 PartitionGuid = part.Guid,
@@ -1512,10 +1523,32 @@ if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageInd
         var copier = new FileCopier();
         copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\grub.cfg"), new UTF8Encoding(false).GetBytes(GrubConfig.Make(manifest)));
         copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\theme\theme.txt"), new UTF8Encoding(false).GetBytes(GrubConfig.MakeTheme(manifest)));
+        copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\theme\legacy.txt"), new UTF8Encoding(false).GetBytes(GrubConfig.MakeLegacyTheme(manifest)));
         copier.WriteBytes(Path.Combine(bootRoot, StickStore.ManifestPath), JsonSerializer.SerializeToUtf8Bytes(manifest, StickStore.Json));
         DiskService.Flush(new[] { bootRoot[..1] });
         var bad = FileCopier.Verify(copier.Written, null, null);
         if (bad.Count > 0) throw new InvalidOperationException("The boot menu didn't read back correctly from the USB drive.");
+    }
+
+    /// <summary>
+    /// Makes the stick start on PCs in legacy BIOS mode too. Done after the partitions are in place, as Windows may
+    /// rewrite the first sector when they change. If it can't be done the stick still works on UEFI PCs, so it's only said.
+    /// </summary>
+    void WriteLegacyBoot(int disk, StickManifest manifest)
+    {
+        Step("Adding legacy BIOS boot", show: false);
+        try
+        {
+            LegacyBoot.Install(disk);
+            manifest.LegacyBoot = true;
+            Say("    Legacy BIOS boot: ready (UEFI boot is separate and unchanged).");
+        }
+        catch (Exception ex)
+        {
+            manifest.LegacyBoot = false;
+            Say($"    WARNING: legacy BIOS boot couldn't be added: {ex.Message}. The stick still starts on UEFI PCs" +
+                (manifest.Entries.Any(e => e.LegacyImage) ? ", but its DOS images can't be started." : "."));
+        }
     }
 
     void WriteBootFiles(string bootRoot)
@@ -1525,6 +1558,8 @@ if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageInd
         var copier = new FileCopier();
         foreach (var (res, name) in new[] { ("shimx64.efi", "BOOTX64.EFI"), ("grubx64.efi", "grubx64.efi"), ("mmx64.efi", "mmx64.efi") })
             copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT", name), Resource("BootFiles." + res));
+        foreach (var (name, data) in LegacyBoot.Files())
+            copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT", name), data);
         foreach (var name in GrubConfig.ThemeFiles)
             copier.WriteBytes(Path.Combine(bootRoot, @"EFI\BOOT\theme", name), Resource("BootFiles.theme." + name));
         DiskService.Flush(new[] { bootRoot[..1] });

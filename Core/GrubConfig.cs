@@ -102,6 +102,9 @@ public static class GrubConfig
     /// <summary>GRUB's themed list always shows at least 3 rows; shorter menus get blank rows to fill it.</summary>
     const int MinRows = 3;
 
+    /// <summary>The same look for PCs in legacy mode, without F12 (there are no UEFI settings to open).</summary>
+    public static string MakeLegacyTheme(StickManifest m) => MakeTheme(m).Replace("      F12  UEFI firmware settings", "");
+
     /// <summary>
     /// The menu's look (GRUB theme). The list is sized to fit exactly the ISOs, so Reboot,
     /// Shut down and UEFI firmware settings (F10/F11/F12, shown at the bottom) sit just below it
@@ -135,8 +138,8 @@ terminal-border: ""0""
 }}
 
 + boot_menu {{
-    left = 30%
-    width = 40%
+    left = 20%
+    width = 60%
     top = 20%
     height = {height}
     item_color = ""#c3c8d2""
@@ -193,12 +196,19 @@ terminal-border: ""0""
         // Graphics mode with a centred menu. The PC's own text mode isn't used: on some PCs it
         // isn't centred, and it leaves the PC maker's logo on screen behind the ISO's boot screen.
         // If graphics mode isn't available, GRUB's plain text menu is shown instead.
+        // How this PC started the stick decides what can start: "pc" = old-style BIOS (legacy) mode
+        sb.Append("set mb_boot=$root\n");
+        sb.Append("set mb_mode=uefi\n");
+        sb.Append("if [ \"$grub_platform\" = \"pc\" ]; then set mb_mode=legacy; fi\n");
+        sb.Append("set mb_sb=$shim_lock\n");
         sb.Append("set mb_theme=($root)/EFI/BOOT/theme\n");
+        sb.Append("set mb_look=$mb_theme/theme.txt\n");
+        sb.Append("if [ \"$mb_mode\" = \"legacy\" ]; then set mb_look=$mb_theme/legacy.txt; fi\n");
         sb.Append("set mb_gfx=0\n");
         sb.Append("set gfxmode=auto\n");
         sb.Append("if terminal_output gfxterm; then\n");
         sb.Append("    set mb_gfx=1\n");
-        sb.Append("    set theme=$mb_theme/theme.txt\n");
+        sb.Append("    set theme=$mb_look\n");
         sb.Append("fi\n\n");
         // Blank screen before an ISO starts, so its boot screen starts from black
         sb.Append("function mb_clear {\n");
@@ -225,6 +235,29 @@ terminal-border: ""0""
         sb.Append("    reboot\n");
         sb.Append("}\n\n");
 
+        // Picked although its line says it can't start this way: explain, then back to the menu
+        sb.Append("function mb_wrongmode {\n");
+        sb.Append("    set color_normal=white/black\n");
+        sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then background_color black; fi\n");
+        sb.Append("    clear\n");
+        sb.Append("    echo \"$1\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    if [ \"$mb_mode\" = \"legacy\" ]; then\n");
+        sb.Append("        echo \"This needs UEFI, but this PC started the stick in legacy (BIOS) mode.\"\n");
+        sb.Append("        echo \"\"\n");
+        sb.Append("        echo \"To start it: restart, open the PC's boot menu and pick the line for this USB drive that says UEFI.\"\n");
+        sb.Append("    else\n");
+        sb.Append("        echo \"This is a DOS image. It needs legacy (BIOS) mode, but this PC started the stick in UEFI mode.\"\n");
+        sb.Append("        echo \"\"\n");
+        sb.Append("        echo \"To start it: turn on Legacy boot (also called CSM) in the PC's firmware settings, turn Secure Boot off,\"\n");
+        sb.Append("        echo \"then pick this USB drive in the PC's boot menu, on the line that doesn't say UEFI.\"\n");
+        sb.Append("        echo \"Many newer PCs don't have a legacy mode, so it can't start on them.\"\n");
+        sb.Append("    fi\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Press Esc to go back to the menu.\"\n");
+        sb.Append("    sleep --interruptible 3600\n");
+        sb.Append("}\n\n");
+
         var def = m.Entries.FirstOrDefault(e => e.Id == m.DefaultEntryId) ?? m.Entries.FirstOrDefault();
         if (def != null) sb.Append($"set default=\"{DefaultPath(m, def)}\"\n");
         if (m.TimeoutSeconds is int t && t >= 0)
@@ -237,7 +270,14 @@ terminal-border: ""0""
             sb.Append("set timeout=-1\n");   // wait until something is picked
         }
         // Folders are menus of their own: they need the look and these settings passed on
-        sb.Append("export mb_gfx mb_theme\n\n");
+        foreach (var v in new[] { "mb_gfx", "mb_theme", "mb_look", "mb_boot", "mb_mode", "mb_sb" }) sb.Append($"export {v}\n");
+        sb.Append('\n');
+        // The default can't start on this PC as it was started: don't count down to a warning
+        if (def != null && Warnings(def).ToList() is { Count: > 0 } warn)
+        {
+            foreach (var (test, _) in warn) sb.Append($"if {test}; then set timeout=-1; fi\n");
+            sb.Append('\n');
+        }
 
         AppendCheck(sb, m);
 
@@ -254,7 +294,7 @@ terminal-border: ""0""
             var f = folders.First(x => x.Entries.Contains(e));
             if (!done.Add(f.Name)) continue;
             sb.Append($"submenu \"  {Escape(f.Name)}\" --id {f.Id} {{\n");
-            sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_theme/theme.txt; fi\n");
+            sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_look; fi\n");
             int rows = 0;
             foreach (var fe in f.Entries)
                 foreach (var line in LinesFor(fe)) { AppendLine(sb, line, "    "); rows++; }
@@ -267,10 +307,52 @@ terminal-border: ""0""
         return sb.ToString();
     }
 
+    /// <summary>
+    /// The only way of starting the PC an entry works with: "legacy" for DOS disk images, "uefi" for ISOs started
+    /// by their own UEFI boot file, null when both work (Linux whose kernel the stick's menu starts itself).
+    /// </summary>
+    public static string? OnlyMode(StickEntry e) =>
+        e.LegacyImage ? "legacy" : e.WholeImage || e.Casper != null ? null : "uefi";
+
+    /// <summary>When an entry can't start (a GRUB test), and what its menu line says then.</summary>
+    static IEnumerable<(string Test, string Text)> Warnings(StickEntry e)
+    {
+        if (e.SecureBoot == SecureBootStatus.NeedsOff && !e.LegacyImage) yield return ("[ \"$mb_sb\" = \"y\" ]", "needs Secure Boot off");
+        if (OnlyMode(e) == "uefi") yield return ("[ \"$mb_mode\" = \"legacy\" ]", "UEFI only");
+        if (OnlyMode(e) == "legacy") yield return ("[ \"$mb_mode\" = \"uefi\" ]", "legacy BIOS only");
+    }
+
     static void AppendLine(StringBuilder sb, Line line, string ind)
     {
-        sb.Append($"{ind}menuentry \"  {Escape(line.Title)}\" --id {line.Id} {{\n");
+        // The line itself says when it can't start on this PC as it was started
+        string title = Escape(line.Title);
+        var warnings = Warnings(line.Entry).ToList();
+        if (warnings.Count > 0)
+        {
+            sb.Append($"{ind}set mb_title=\"{title}\"\n");
+            foreach (var (test, text) in warnings)
+            {
+                // The name is shortened, never the warning (an 800 x 600 screen shows about 55 letters)
+                int room = 48 - text.Length;
+                string cut = line.Title.Length > room ? line.Title[..(room - 3)].TrimEnd() + "..." : line.Title;
+                sb.Append($"{ind}if {test}; then set mb_title=\"{Escape(cut)}  ({text})\"; fi\n");
+            }
+            title = "$mb_title";
+        }
+        sb.Append($"{ind}menuentry \"  {title}\" --id {line.Id} {{\n");
+        if (OnlyMode(line.Entry) is string mode)
+            sb.Append($"{ind}    if [ \"$mb_mode\" != \"{mode}\" ]; then mb_wrongmode \"{Escape(line.Title)}\"; else\n");
         sb.Append($"{ind}    mb_clear\n");
+        if (line.Entry.LegacyImage)
+        {
+            // A DOS disk image: memdisk (from the stick's boot partition) loads it into memory and starts it as a drive
+            sb.Append($"{ind}    search --no-floppy --file --set=root {MarkerPath(line.Entry.Id)}\n");
+            sb.Append($"{ind}    set gfxpayload=text\n");
+            sb.Append($"{ind}    if linux16 ($mb_boot)/EFI/BOOT/memdisk {(line.Entry.LegacyFloppy ? "floppy" : "harddisk")}; then initrd16 /{DiskImage.LegacyFile}; else mb_refused; fi\n");
+            sb.Append($"{ind}    fi\n");
+            sb.Append($"{ind}}}\n");
+            return;
+        }
         if (line.Entry.WholeImage)
         {
             // The whole ISO is on its own partition, unchanged: open its own menu from there (Esc comes back here)
@@ -295,6 +377,7 @@ terminal-border: ""0""
             sb.Append($"{ind}    set mb_loader=/{StandardLoader}\n");
             sb.Append($"{ind}    if [ -f /{HiddenLoader} ]; then set mb_loader=/{HiddenLoader}; fi\n");
             sb.Append($"{ind}    if chainloader $mb_loader; then true; else mb_refused; fi\n");
+            sb.Append($"{ind}    fi\n");
         }
         sb.Append($"{ind}}}\n");
     }
@@ -307,16 +390,16 @@ terminal-border: ""0""
         AppendCheckMenu(sb, m, ind);
         sb.Append($"{ind}menuentry \"  Reboot (F10)\" --hotkey=f10 --id {RebootId} {{\n{ind}    reboot\n{ind}}}\n");
         sb.Append($"{ind}menuentry \"  Shut down (F11)\" --hotkey=f11 --id {ShutdownId} {{\n{ind}    halt\n{ind}}}\n");
-        sb.Append($"{ind}if fwsetup --is-supported; then\n");
+        sb.Append($"{ind}if [ \"$mb_mode\" = \"uefi\" ]; then if fwsetup --is-supported; then\n");
         sb.Append($"{ind}    menuentry \"  UEFI firmware settings (F12)\" --hotkey=f12 --id {FirmwareId} {{\n{ind}        fwsetup\n{ind}    }}\n");
-        sb.Append($"{ind}fi\n");
+        sb.Append($"{ind}fi; fi\n");
     }
 
     /// <summary>Every menu line as a check: (title, entry id, "chain" or "linux", kernel path).</summary>
     static IEnumerable<(string Title, string Id, string Kind, string Kernel)> Checks(StickManifest m) =>
         m.Entries.SelectMany(LinesFor).Select(l => l.Entry.WholeImage
             ? (l.Title, l.Entry.Id, "iso", SafeArg(l.Entry.FsUuid) + " " + SafeArg(l.Entry.MenuKernel))
-            : (l.Title, l.Entry.Id, l.Kernel != null ? "linux" : "chain", l.Kernel?.Kernel ?? ""));
+            : (l.Title, l.Entry.Id, l.Entry.LegacyImage ? "dos" : l.Kernel != null ? "linux" : "chain", l.Kernel?.Kernel ?? ""));
 
     static string SafeArg(string s) => System.Text.RegularExpressions.Regex.IsMatch(s, @"^[A-Za-z0-9_./-]+$") ? s : "-";
 
@@ -324,7 +407,7 @@ terminal-border: ""0""
     static void AppendCheckMenu(StringBuilder sb, StickManifest m, string ind)
     {
         sb.Append($"{ind}submenu \"  Check this PC (F9)\" --hotkey=f9 --id {CheckId} {{\n");
-        sb.Append($"{ind}    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_theme/theme.txt; fi\n");
+        sb.Append($"{ind}    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_look; fi\n");
         sb.Append($"{ind}    menuentry \"  Check everything on the stick\" --id mb-check-all {{\n");
         sb.Append($"{ind}        mb_check_start\n");
         foreach (var c in Checks(m)) sb.Append($"{ind}        mb_try \"{Escape(c.Title)}\" {c.Id} {c.Kind} {c.Kernel}\n");
@@ -352,21 +435,26 @@ terminal-border: ""0""
     {
         sb.Append("function mb_check_start {\n");
         sb.Append("    set mb_refused=0\n");
+        sb.Append("    set mb_wrong=0\n");
         sb.Append("    set color_normal=white/black\n");
         sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then background_color black; fi\n");
         sb.Append("    clear\n");
         sb.Append("    echo \"Check this PC: can the ISOs on this stick start here?\"\n");
         sb.Append("    echo \"\"\n");
-        sb.Append("    if [ \"$shim_lock\" = \"y\" ]; then\n");
+        sb.Append("    if [ \"$mb_mode\" = \"legacy\" ]; then\n");
+        sb.Append("        echo \"This PC started the stick in legacy (BIOS) mode. Nothing is started.\"\n");
+        sb.Append("    elif [ \"$shim_lock\" = \"y\" ]; then\n");
         sb.Append("        echo \"Secure Boot is ON. Each signed boot file is checked against this PC's Secure Boot keys\"\n");
         sb.Append("        echo \"and its list of blocked files. Nothing is started.\"\n");
         sb.Append("    else\n");
-        sb.Append("        echo \"Secure Boot is OFF (or not enforced) on this PC, so everything on the stick can start.\"\n");
+        sb.Append("        echo \"Secure Boot is OFF (or not enforced) on this PC, so it doesn't block anything.\"\n");
         sb.Append("    fi\n");
         sb.Append("    echo \"\"\n");
         sb.Append("}\n");
         sb.Append("function mb_try {\n");
         sb.Append("    if [ \"$mb_refused\" = \"1\" ]; then echo \"  not checked $1\"; return; fi\n");
+        sb.Append("    if [ \"$3\" = \"chain\" -a \"$mb_mode\" = \"legacy\" ]; then echo \"  UEFI ONLY   $1\"; set mb_wrong=1; return; fi\n");
+        sb.Append("    if [ \"$3\" = \"dos\" -a \"$mb_mode\" = \"uefi\" ]; then echo \"  LEGACY ONLY $1\"; set mb_wrong=1; return; fi\n");
         // A whole-ISO partition is found by its filesystem id, and its menu's first kernel is checked
         sb.Append("    if [ \"$3\" = \"iso\" ]; then\n");
         sb.Append("        if search --no-floppy --fs-uuid --set=root $4; then\n");
@@ -380,6 +468,8 @@ terminal-border: ""0""
         sb.Append("    if search --no-floppy --file --set=root /.mbusb/$2; then\n");
         sb.Append("        if [ \"$3\" = \"linux\" ]; then\n");
         sb.Append("            if linux $4; then echo \"  OK          $1\"; else echo \"  REFUSED     $1\"; set mb_refused=1; fi\n");
+        sb.Append("        elif [ \"$3\" = \"dos\" ]; then\n");
+        sb.Append("            echo \"  OK          $1\"\n");
         sb.Append("        else\n");
         sb.Append("            set mb_loader=/" + StandardLoader + "\n");
         sb.Append("            if [ -f /" + HiddenLoader + " ]; then set mb_loader=/" + HiddenLoader + "; fi\n");
@@ -391,13 +481,16 @@ terminal-border: ""0""
         sb.Append("}\n");
         sb.Append("function mb_check_end {\n");
         sb.Append("    echo \"\"\n");
+        sb.Append("    if [ \"$mb_wrong\" = \"1\" ]; then\n");
+        sb.Append("        echo \"UEFI ONLY / LEGACY ONLY: needs the PC started the other way (its firmware settings and boot menu decide).\"\n");
+        sb.Append("    fi\n");
         sb.Append("    if [ \"$mb_refused\" = \"1\" ]; then\n");
         sb.Append("        echo \"REFUSED: this PC's Secure Boot won't start it; the 'error:' line above is the PC's reason.\"\n");
         sb.Append("        echo \"Update that ISO (or this PC's firmware), or turn Secure Boot off for this install.\"\n");
         sb.Append("        echo \"Checking stops at a refused file (GRUB can't check more after one); use Check only:\"\n");
         sb.Append("        echo \"to check the others one at a time.\"\n");
         sb.Append("    else\n");
-        sb.Append("        echo \"Everything checked can start on this PC.\"\n");
+        sb.Append("        if [ \"$mb_wrong\" = \"0\" ]; then echo \"Everything checked can start on this PC.\"; fi\n");
         sb.Append("    fi\n");
         sb.Append("    echo \"\"\n");
         sb.Append("    echo \"Press Esc to restart the PC. (It restarts after a check, so nothing loaded here is started.)\"\n");

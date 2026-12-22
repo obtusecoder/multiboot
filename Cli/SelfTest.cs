@@ -5,7 +5,7 @@ namespace MultiBootUSB.Cli;
 
 /// <summary>
 /// --selftest: checks the parts that only work on Windows (the shared PowerShell session, overlapped
-/// copying and uncached read-back) without touching any drive. Run by the build on GitHub.
+/// copying and uncached read-back, partitioning and legacy boot on a virtual disk of its own) without touching any drive. Run by the build on GitHub.
 /// </summary>
 public static class SelfTest
 {
@@ -68,7 +68,64 @@ public static class SelfTest
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
 
+        foreach (string ext in new[] { ".vhdx", ".vhd" })
+            try { VirtualDisk(ext, Check); }
+            catch (Exception ex) { Check(false, $"virtual disk {ext}: {ex.Message}"); }
+
         Console.WriteLine(failed == 0 ? "SELFTEST PASSED" : $"SELFTEST: {failed} FAILED");
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>Sets up a virtual disk like a stick, adds legacy boot, then opens it as a disk image.</summary>
+    static void VirtualDisk(string ext, Action<bool, string> check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "mbusb-selftest-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string file = Path.Combine(dir, "disk" + ext), q = PowerShellRunner.Quote(file);
+        var loader = new byte[300_000];
+        new Random(5).NextBytes(loader);
+        try
+        {
+            string script = Path.Combine(dir, "create.txt");
+            File.WriteAllText(script, $"create vdisk file=\"{file}\" maximum=600 type=expandable\nattach vdisk\n");
+            using (var p = Process.Start(new ProcessStartInfo("diskpart.exe", $"/s \"{script}\"") { UseShellExecute = false })!) p.WaitForExit();
+            int disk = int.Parse(PowerShellRunner.Run($@"
+for ($i = 0; $i -lt 20; $i++) {{
+    $d = Get-DiskImage -ImagePath {q} | Get-Disk -ErrorAction SilentlyContinue
+    if ($d -and $d.BusType -eq 'File Backed Virtual') {{ Write-Output $d.Number; return }}
+    Start-Sleep -Milliseconds 500
+}}
+throw 'the virtual disk did not attach'").Trim());
+
+            DiskService.WipeToGpt(disk);
+            var before = DiskService.GetPartitions(disk);
+            Console.WriteLine($"     {ext}: partitions Windows made itself: " + string.Join(", ", before.Select(p => $"{p.GptType} at {p.Offset}")));
+            long at = Math.Max(1L << 20, Layout.RoundUp(before.Select(p => p.Offset + p.Size).DefaultIfEmpty(0).Max()));
+            var one = DiskService.CreateFat32(disk, at, 100L << 20, "TESTBOOT");
+            Directory.CreateDirectory(one.Letter + @":\EFI\BOOT");
+            File.WriteAllBytes(one.Letter + @":\EFI\BOOT\BOOTX64.EFI", loader);
+
+            check(!LegacyBoot.IsInstalled(disk), $"{ext}: no legacy boot on a new disk");
+            LegacyBoot.Install(disk);
+            check(LegacyBoot.IsInstalled(disk), $"{ext}: legacy boot written and read back with a partition in use");
+            DiskService.CreateFat32(disk, at + (100L << 20), 100L << 20, "TESTTWO");
+            Console.WriteLine($"     {ext}: legacy boot still there after Windows added a partition: {LegacyBoot.IsInstalled(disk)}");
+            LegacyBoot.Install(disk);
+            PowerShellRunner.Run($"Update-Disk -Number {disk}");
+            var after = DiskService.GetPartitions(disk);
+            check(LegacyBoot.IsInstalled(disk) && after.Count == before.Count + 2, $"{ext}: legacy boot written again, all {after.Count} partitions still there");
+            check(File.ReadAllBytes(one.Letter + @":\EFI\BOOT\BOOTX64.EFI").AsSpan().SequenceEqual(loader), $"{ext}: files on the stick unchanged");
+            PowerShellRunner.Run($"Write-VolumeCache -DriveLetter {one.Letter}; Dismount-DiskImage -ImagePath {q} | Out-Null");
+
+            var (root, label) = DiskImage.Extract(file);
+            check(label == "TESTBOOT" && File.ReadAllBytes(Path.Combine(root, "EFI", "BOOT", "BOOTX64.EFI")).AsSpan().SequenceEqual(loader), $"{ext}: opened as a disk image, EFI files copied out");
+            DiskImage.Release(file);
+            check(PowerShellRunner.Run($"(Get-DiskImage -ImagePath {q}).Attached").Trim() == "False", $"{ext}: detached afterwards");
+        }
+        finally
+        {
+            try { PowerShellRunner.Run($"Dismount-DiskImage -ImagePath {q} -ErrorAction SilentlyContinue | Out-Null"); } catch { }
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 }

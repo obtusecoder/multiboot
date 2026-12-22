@@ -127,6 +127,18 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
         {
             iso.VolumeLabel = label;
 
+            // A DOS image: one file on the stick, started in legacy BIOS mode
+            if (iso.IsDiskImage && File.Exists(Path.Combine(root, DiskImage.LegacyFile)) && DiskImage.LegacyKind(iso.Path) is string kind)
+            {
+                iso.LegacyImage = true;
+                iso.LegacyFloppy = kind == "floppy";
+                iso.FileBytes = iso.ContentBytes = new FileInfo(Path.Combine(root, DiskImage.LegacyFile)).Length;
+                iso.FileCount = 1;
+                iso.VolumeLabel = "";
+                log?.Invoke($"    {iso.FileName}: a DOS image. It starts only on PCs in legacy BIOS (CSM) mode; the menu says so on other PCs.");
+                goto analysed;
+            }
+
             if (!File.Exists(Path.Combine(root, @"EFI\BOOT\BOOTX64.EFI")))
                 throw new InvalidOperationException(
                     $"{iso.FileName} has no UEFI boot file (EFI\\BOOT\\BOOTX64.EFI), so it can't boot on UEFI.");
@@ -200,6 +212,7 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
                     log?.Invoke($"    Couldn't list the Windows editions ({ex.Message}); all editions will be kept.");
                 }
             }
+        analysed:;
         }
         catch
         {

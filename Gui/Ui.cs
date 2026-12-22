@@ -164,6 +164,8 @@ public static class Ui
         string name = GrubConfig.CleanName(e.MenuName);
         if (e.NeedsWrite && e.NewIso!.HashStatus == HashStatus.Mismatch)
             return ("SHA-256 Mismatch", ChipKind.Danger, "This file doesn't match its published SHA-256. It may be damaged or not the real one.");
+        if (e.LegacyImage)
+            return ("Legacy Only", ChipKind.Warn, $"{name} starts only on PCs in legacy BIOS (CSM) mode");
         if (e.SecureBoot == SecureBootStatus.NeedsOff)
             return ("No Secure Boot", ChipKind.Warn, $"{name} does not support Secure Boot");
         if (e.IsReplace) return ("Replace", ChipKind.New, $"Replaced with {e.NewIso!.FileName} when you apply changes");
