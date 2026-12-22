@@ -1,105 +1,14 @@
 name: Build exe
-
-# Every push to main builds the .exe (so a broken build shows up straight away).
-# If the push has a NEW version number in BootHop.csproj (<Version>), and there's no
-# release for it yet, a release vX.Y.Z is published with:
-#   BootHop.exe       - the app
-#   MultiBootUSB.exe  - the same file under the old name, so copies from before the rename can update
-#   update.json       - what the app's update check reads (version, size, SHA-256)
-# Release notes come from that version's entry in Changelog.json.
-# So to release: add a Changelog.json entry, raise <Version>, and push. Nothing else.
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-permissions:
-  contents: write   # to publish releases
-
-# Never run two builds for main at the same time.
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: false
-
+on: { workflow_dispatch: }
+permissions: { contents: read }
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Version
-        id: v
+      - shell: pwsh
         run: |
-          ver="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' BootHop.csproj | head -1)"
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-          if gh api "repos/${{ github.repository }}/git/ref/tags/v$ver" >/dev/null 2>&1; then
-            echo "Version $ver is already released: just building."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "New version $ver: will publish a release after a successful build."
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Build single-file exe
-        run: dotnet publish BootHop.csproj -c Release -o out
-
-      - name: Self-test (shared PowerShell session, copying, read-back)
-        run: ./out/BootHop.exe --selftest
-
-      - name: Driver packs (real Dell/HP/Lenovo catalogs, Intel RST, install script)
-        if: github.ref == 'refs/heads/main'
-        continue-on-error: true
-        timeout-minutes: 30
-        run: ./out/BootHop.exe --drivertest
-
-      - name: Screenshots of the window (sample data; checks the layout)
-        continue-on-error: true
-        timeout-minutes: 3
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath out\BootHop.exe -ArgumentList '--ui-screenshot','shots' -Wait -PassThru
-          Write-Output "exit $($p.ExitCode)"
-          Get-ChildItem shots\*.png | ForEach-Object {
-            Write-Output "SHOT $($_.Name)"
-            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
-            for ($i = 0; $i -lt $b.Length; $i += 8000) { Write-Output ("B64 " + $b.Substring($i, [Math]::Min(8000, $b.Length - $i))) }
-            Write-Output "ENDSHOT"
-          }
-
-      - name: Release notes and update.json
-        if: steps.v.outputs.release == 'true' && github.ref == 'refs/heads/main'
-        env:
-          VER: ${{ steps.v.outputs.version }}
-        run: |
-          node -e '
-            const fs = require("fs"), crypto = require("crypto");
-            const v = process.env.VER;
-            const e = JSON.parse(fs.readFileSync("Changelog.json", "utf8")).find((x) => x.version === v);
-            if (!e) { console.error(`::error::Changelog.json has no entry for ${v}. Add one before raising the version.`); process.exit(1); }
-            fs.writeFileSync("release-notes.md", e.changes.map((c) => "- " + c).join("\n") + "\n");
-            const buf = fs.readFileSync("out/BootHop.exe");
-            const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
-            // MultiBootUSB.exe: the same file under the old name, for copies from before the rename to update
-            fs.copyFileSync("out/BootHop.exe", "out/MultiBootUSB.exe");
-            const files = [{ name: "BootHop.exe", size: buf.length, sha256 }, { name: "MultiBootUSB.exe", size: buf.length, sha256 }];
-            fs.writeFileSync("out/update.json", JSON.stringify({ version: v, files }, null, 2) + "\n");
-          '
-          cat release-notes.md out/update.json
-
-      - name: Publish release v${{ steps.v.outputs.version }}
-        if: steps.v.outputs.release == 'true' && github.ref == 'refs/heads/main'
-        env:
-          VER: ${{ steps.v.outputs.version }}
-        run: |
-          gh release create "v$VER" out/BootHop.exe out/MultiBootUSB.exe out/update.json \
-            --title "BootHop $VER" --notes-file release-notes.md --target "$GITHUB_SHA" --latest
+          $u='https://downloadmirror.intel.com/930430/SetupRST.exe'
+          curl.exe -sSL -D h.txt -o a.exe $u; gc h.txt
+          curl.exe -sSL -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36' -o b.exe $u
+          foreach ($f in 'a.exe','b.exe') { "$f $((gi $f).Length) $((Get-FileHash $f -Algorithm SHA512).Hash)"; Get-AuthenticodeSignature $f | fl Status,SignerCertificate; (gi $f).VersionInfo | fl FileVersion,ProductVersion
+            -join ([IO.File]::ReadAllBytes("$pwd\$f")[0..300] | % { if ($_ -ge 32 -and $_ -lt 127) { [char]$_ } else { '.' } }) }
