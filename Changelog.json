@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.2.0",
+    "date": "2026-12-22",
+    "changes": [
+      "Download ISO (ISOs page): pick the current Ubuntu, Linux Mint, Debian, Fedora or Memtest86+, and it's downloaded from its official site, checked and added.",
+      "Kali with Secure Boot on: the boot menu can approve Kali on a PC, once, without turning Secure Boot off. Use Update Boot Menu to add it to an existing stick. Not yet tried with Kali itself; it may stop while starting if its drivers aren't signed.",
+      "Intel storage drivers: when Intel replaces the file with a newer one, it's accepted if it's signed by Intel."
+    ]
+  },
+  {
     "version": "1.1.1",
     "date": "2026-12-22",
     "changes": [

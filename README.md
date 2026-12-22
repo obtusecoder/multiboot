@@ -103,12 +103,40 @@ the start of the drive.
 An entry that can't start is still in the menu, with the reason after its name: "(UEFI only)", "(legacy BIOS only)"
 or "(no Secure Boot)". F9 lists the same for every entry.
 
+### Unsigned Linux with Secure Boot on (Kali)
+
+Kali does not support Secure Boot. With it on, Kali's line says "(approve once)" and opens a small menu:
+
+- **Approve Kali on this PC**: shows the steps, then opens the signed boot loader's own approval screen
+  (MokManager). You approve that exact kernel in person; Secure Boot stays on and nothing is bypassed.
+- **Start Kali**: works once it's approved on that PC.
+
+It's needed once per PC, and again for each new version of the ISO. BootHop puts a copy of the kernel in the
+boot partition's `APPROVE` folder for this. Only ISOs kept whole (a file over 4 GB) get it.
+Not tested with Kali itself: with Secure Boot on, Linux can refuse drivers that aren't signed, which would stop it while
+it starts. Turning Secure Boot off always works.
+
+To remove an approval, start any Linux that has `mokutil` on that PC:
+
+```
+sudo mokutil --list-enrolled          (find the sha256 line)
+sudo mokutil --delete-hash <sha256>   (choose a one-time password)
+```
+
+Restart from the stick, press a key at the blue screen, then Delete MOK > Continue > Yes, type the password and reboot.
+
+### Download ISO
+
+**Download ISO** (ISOs page) lists the current Ubuntu Desktop and Server, Linux Mint (Cinnamon, Xfce), Debian (Live and
+Installer), Fedora Workstation and Memtest86+. Pick one and a folder on this PC: it's downloaded from its official
+site, checked against its published SHA-256 and added. Memtest86+ does not support Secure Boot.
+
 ### Driver packs
 
 The **Drivers** page keeps driver packs on the stick's tools partition, used by every Windows installer on it.
 Search the Dell, HP and Lenovo catalogs by model and add packs (downloaded from the maker and checked against
 its published checksum), or remove them; then **Apply Driver Changes**. For every PC: Intel storage drivers
-(RST/VMD, so Setup can see the disk) and a Windows Update search for missing drivers after install. During
+(RST/VMD, so Setup can see the disk; the known version, or a newer one if it's signed by Intel) and a Windows Update search for missing drivers after install. During
 Setup the PC's model is matched to a pack and it's installed; without a match Windows' own drivers are used.
 A Windows installer's **Drivers** tab can turn this step on always, never, or automatically (only when the
 stick has packs).
@@ -337,7 +365,8 @@ The result is a single self-contained `out\BootHop.exe`; the target PC needs not
 - Up to 20 ISOs.
 - ISOs must be stored on the PC, not on the USB drive being written to.
 - The boot menu (shim) is signed with the Microsoft UEFI CA 2011, the same as Ubuntu's own USB
-  sticks. PCs where the "third-party UEFI CA" is turned off in the firmware won't start the menu.
+  sticks. PCs where the "third-party UEFI CA" is turned off in the firmware, or that only trust Microsoft's 2023
+  certificate, won't start the menu with Secure Boot on. (Ubuntu hasn't published a 2023-signed loader yet.)
 
 ## Bundled boot files
 

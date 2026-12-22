@@ -76,6 +76,29 @@ public static class SelfTest
         return failed == 0 ? 0 : 1;
     }
 
+    /// <summary>A minimal ISO 9660 image with one file, /LIVE/KERNEL.</summary>
+    static byte[] SmallIso(byte[] file)
+    {
+        var b = new byte[(21 + (file.Length + 2047) / 2048) * 2048];
+        void Record(int at, string name, int sector, int size, bool dir)
+        {
+            int len = 33 + name.Length + (name.Length % 2 == 0 ? 1 : 0);
+            b[at] = (byte)len;
+            BitConverter.GetBytes(sector).CopyTo(b, at + 2);
+            BitConverter.GetBytes(size).CopyTo(b, at + 10);
+            b[at + 25] = (byte)(dir ? 2 : 0);
+            b[at + 32] = (byte)name.Length;
+            System.Text.Encoding.ASCII.GetBytes(name).CopyTo(b, at + 33);
+        }
+        b[16 * 2048] = 1;
+        System.Text.Encoding.ASCII.GetBytes("CD001").CopyTo(b, 16 * 2048 + 1);
+        Record(16 * 2048 + 156, "\0", 18, 2048, true);
+        Record(18 * 2048, "LIVE", 19, 2048, true);
+        Record(19 * 2048, "KERNEL.;1", 21, file.Length, false);
+        file.CopyTo(b, 21 * 2048);
+        return b;
+    }
+
     /// <summary>Sets up a virtual disk like a stick, adds legacy boot, then opens it as a disk image.</summary>
     static void VirtualDisk(string ext, Action<bool, string> check)
     {
@@ -115,6 +138,16 @@ throw 'the virtual disk did not attach'").Trim());
             var after = DiskService.GetPartitions(disk);
             check(LegacyBoot.IsInstalled(disk) && after.Count == before.Count + 2, $"{ext}: legacy boot written again, all {after.Count} partitions still there");
             check(File.ReadAllBytes(one.Letter + @":\EFI\BOOT\BOOTX64.EFI").AsSpan().SequenceEqual(loader), $"{ext}: files on the stick unchanged");
+
+            // A whole ISO on a Linux-type partition (like Kali): its kernel can be read back out
+            var iso = SmallIso(loader);
+            string isoFile = Path.Combine(dir, "small.iso");
+            File.WriteAllBytes(isoFile, iso);
+            var raw = DiskService.CreateLinuxPartition(disk, at + (200L << 20), 16L << 20);
+            RawDisk.WriteFile(disk, raw, isoFile, true, null, null, CancellationToken.None);
+            var kernel = RawDisk.ReadIsoFile(disk, raw, "/live/kernel", Console.WriteLine);
+            check(kernel != null && kernel.AsSpan().SequenceEqual(loader), $"{ext}: kernel read out of an ISO on a Linux partition");
+
             PowerShellRunner.Run($"Write-VolumeCache -DriveLetter {one.Letter}; Dismount-DiskImage -ImagePath {q} | Out-Null");
 
             var (root, label) = DiskImage.Extract(file);
