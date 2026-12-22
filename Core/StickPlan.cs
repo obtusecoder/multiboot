@@ -28,7 +28,7 @@ public class PlanEntry
     public bool LegacyImage => NewIso?.LegacyImage ?? Existing!.LegacyImage;
     public string SecureBootText => LegacyImage ? "legacy BIOS only" : SecureBoot switch
     {
-        SecureBootStatus.NeedsOff => "needs Secure Boot off",
+        SecureBootStatus.NeedsOff => "does not support Secure Boot",
         SecureBootStatus.Signed => "Secure Boot OK",
         _ => "",
     };

@@ -5,7 +5,7 @@
     "changes": [
       "Sticks also start on old-style BIOS (legacy, CSM) PCs. Every stick you build or change gets it; for an existing stick, use Update Boot Menu. UEFI and Secure Boot work as before.",
       "DOS images can be added: BIOS update floppies and small bootable DOS disks (.img, .bin, .vhd, .vhdx). They start in legacy BIOS mode.",
-      "The boot menu shows every entry and says after its name when it can't start on this PC: (UEFI only), (legacy BIOS only) or (needs Secure Boot off). If the default entry can't start, the countdown doesn't run.",
+      "The boot menu shows every entry and says after its name when it can't start on this PC: (UEFI only), (legacy BIOS only) or (no Secure Boot). If the default entry can't start, the countdown doesn't run.",
       "The app shows Legacy Only on DOS images, and the ISOs and Check pages say what each entry starts on."
     ]
   },

@@ -317,7 +317,7 @@ terminal-border: ""0""
     /// <summary>When an entry can't start (a GRUB test), and what its menu line says then.</summary>
     static IEnumerable<(string Test, string Text)> Warnings(StickEntry e)
     {
-        if (e.SecureBoot == SecureBootStatus.NeedsOff && !e.LegacyImage) yield return ("[ \"$mb_sb\" = \"y\" ]", "needs Secure Boot off");
+        if (e.SecureBoot == SecureBootStatus.NeedsOff && !e.LegacyImage) yield return ("[ \"$mb_sb\" = \"y\" ]", "no Secure Boot");
         if (OnlyMode(e) == "uefi") yield return ("[ \"$mb_mode\" = \"legacy\" ]", "UEFI only");
         if (OnlyMode(e) == "legacy") yield return ("[ \"$mb_mode\" = \"uefi\" ]", "legacy BIOS only");
     }

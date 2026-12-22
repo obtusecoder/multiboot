@@ -101,7 +101,7 @@ the start of the drive.
 | DOS images | No | Yes |
 
 An entry that can't start is still in the menu, with the reason after its name: "(UEFI only)", "(legacy BIOS only)"
-or "(needs Secure Boot off)". F9 lists the same for every entry.
+or "(no Secure Boot)". F9 lists the same for every entry.
 
 ### Driver packs
 
