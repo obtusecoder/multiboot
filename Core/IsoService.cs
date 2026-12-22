@@ -13,6 +13,7 @@ public static class IsoService
     /// <summary>Mounts the ISO; WasMounted = it was already open (e.g. double-clicked), so leave it open afterwards.</summary>
     public static (string Root, bool WasMounted) MountForUse(string isoPath)
     {
+        if (DiskImage.IsDiskImage(isoPath)) return (DiskImage.Extract(isoPath).Root, false);
         bool was = false;
         try
         {
@@ -26,6 +27,7 @@ public static class IsoService
     /// <summary>Mounts the ISO and returns its drive root and volume label (one PowerShell call).</summary>
     public static (string Root, string Label) MountWithLabel(string isoPath)
     {
+        if (DiskImage.IsDiskImage(isoPath)) return DiskImage.Extract(isoPath);
         string q = PowerShellRunner.Quote(isoPath);
         string result = PowerShellRunner.Run($@"
 $img = Get-DiskImage -ImagePath {q}
@@ -43,6 +45,7 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
 
     public static void Dismount(string isoPath)
     {
+        if (DiskImage.IsDiskImage(isoPath)) { DiskImage.Release(isoPath); return; }
         try { PowerShellRunner.Run($"Dismount-DiskImage -ImagePath {PowerShellRunner.Quote(isoPath)} | Out-Null"); }
         catch { /* not mounted any more - nothing to do */ }
     }
@@ -111,7 +114,9 @@ throw 'The ISO mounted but Windows did not give it a drive letter.'");
         var hashTask = Task.Run(() => Sha256OfFile(iso.Path));
 
         bool wasMounted = false;
-        try
+        iso.IsDiskImage = DiskImage.IsDiskImage(iso.Path);
+        if (iso.IsDiskImage) DiskImage.Extract(iso.Path, log);   // copies out its EFI partition's files (says why if it can't)
+        else try
         {
             wasMounted = PowerShellRunner.Run($"(Get-DiskImage -ImagePath {PowerShellRunner.Quote(iso.Path)}).Attached")
                 .Trim().Equals("True", StringComparison.OrdinalIgnoreCase);

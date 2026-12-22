@@ -22,7 +22,7 @@ Run `BootHop.exe` (it asks for admin rights) and pick the USB drive.
 While building, **Cancel build** stops at the next safe point: finished ISOs stay on the stick
 and in its menu, and the unfinished one is removed so its space is free again.
 
-In the list: **Add ISO**, **Replace** (e.g. a newer Ubuntu; **Undo replace** cancels it), **Remove**,
+In the list: **Add Image** (ISOs and disk images), **Replace** (e.g. a newer Ubuntu; **Undo replace** cancels it), **Remove**,
 **Rename** (or F2), **Move up / down** (the boot menu order), and **Set SHA-256**.
 Below it: the **default entry**, and an optional countdown before it starts.
 **F10** reboots, **F11** shuts down and **F12** opens the UEFI firmware settings (shown at the
@@ -75,6 +75,15 @@ For a Windows installer you're adding or replacing, its **Setup**, **Drivers** a
 Both go inside that ISO's own Setup image (`sources\boot.wim`, changed with DISM on this PC), not at the
 root of the stick: Windows Setup searches every drive's root for an answer file, so a root-level one
 would also be used by other Windows installers on the same stick.
+
+### Disk images (.img, .bin, .vhd, .vhdx)
+
+**Add Image** also takes disk images: a whole USB drive in one file, like MemTest86's USB image. BootHop
+copies the files of the image's EFI system partition (the one with EFI\BOOT\BOOTX64.EFI) onto the stick,
+and the boot menu starts it like any other UEFI tool. A .img or .bin that's really a CD image is treated as
+an ISO. Only the EFI partition is used, so images that need their other partitions (most full Linux disk
+images) won't start. DOS floppy images (BIOS updates) can't be added: they need old-style BIOS boot, and
+BootHop sticks start in UEFI mode only.
 
 ### Driver packs
 

@@ -21,7 +21,7 @@ public class IsoList : Panel
     int dropLine = -1;   // y of the insertion line while dragging a card
     readonly ToolTip tip = new() { InitialDelay = 250 };
     string tipShown = "";
-    public string EmptyText = "Drag ISO files here, or click Add ISO.";
+    public string EmptyText = "Drag ISO or image files here, or click Add Image.";
 
     public event Action? SelectionChanged;
     public event Action<PlanEntry, Point>? MoreClicked;

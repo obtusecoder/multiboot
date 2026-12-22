@@ -27,7 +27,7 @@ public static class CliApp
   BootHop --disk <n> [changes] [options]
 
   Changes (entry numbers are the ones --show lists):
-      --add <file.iso>            add an ISO (uses free space on the stick)
+      --add <file.iso>            add an ISO or disk image (.iso, .img, .bin, .vhd, .vhdx; uses free space on the stick)
       --remove <entry>            remove an entry and its partition
       --replace <entry> <file.iso>   swap in another ISO (e.g. a newer version)
       --rename <entry> ""<name>""   change an entry's menu name

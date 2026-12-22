@@ -155,7 +155,9 @@ public class IsoImage
     /// <summary>Whether it can start with Secure Boot on (from who signed its boot file or kernel).</summary>
     public SecureBootStatus SecureBoot { get; set; }
 
-    public string TypeText => IsWindows ? "Windows" : WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
+    /// <summary>A disk image (.img, .bin, .vhd, .vhdx): its EFI partition's files are used (see DiskImage).</summary>
+    public bool IsDiskImage { get; set; }
+    public string TypeText => IsDiskImage ? "Disk image (UEFI)" : IsWindows ? "Windows" : WholeImage ? "Linux, whole ISO (has a file over 4 GB)" : Casper != null ? "Ubuntu-type live system" : "Other (UEFI)";
 }
 
 /// <summary>

@@ -254,7 +254,7 @@ public partial class MainForm
     void BuildIsos()
     {
         var bar = new CommandBar();
-        cmdAdd = bar.Add("Add ISO", "plus", AddIsos, primary: true, "Add ISO files (or drag them onto the window)", tips);
+        cmdAdd = bar.Add("Add Image", "plus", AddIsos, primary: true, "Add .iso, .img, .bin, .vhd or .vhdx files (or drag them onto the window)", tips);
         cmdFolder = bar.Add("New Folder", "folderplus", ChooseFolder, false, "Put the selected ISO in a boot menu folder", tips);
         bar.Separator();
         cmdUp = bar.Add("Up", "up", () => MoveSelected(-1), false, "Move the selected ISO up the boot menu", tips);
@@ -271,7 +271,7 @@ public partial class MainForm
         isoMain.Controls.Add(main);
 
         // A new stick with nothing on it yet: a big place to drop ISOs, the tools size and the menu's title
-        var addButton = new Button { Text = "+ Add ISO", AutoSize = true };
+        var addButton = new Button { Text = "+ Add Image", AutoSize = true };
         Theme.SetKind(addButton, "accent");
         addButton.Click += (_, _) => AddIsos();
         dropZone.Controls.Add(addButton);
@@ -724,7 +724,7 @@ public partial class MainForm
         {
             select ??= Selected;
             if (plan != null && select == null && plan.Entries.Count > 0) select = IsoList.MenuOrder(plan)[0];
-            isoList.EmptyText = plan == null ? "Plug in a USB drive." : "Drag ISO files here, or click Add ISO.";
+            isoList.EmptyText = plan == null ? "Plug in a USB drive." : "Drag ISO or image files here, or click Add Image.";
             isoList.Display(plan, select);
             defaultBox.Items.Clear();
             if (plan != null)
@@ -968,7 +968,7 @@ public partial class MainForm
         isoMain.Visible = !empty;
         if (empty)
         {
-            dropZone.Title = "Drop ISOs Here";
+            dropZone.Title = "Drop ISOs or Images Here";
             dropZone.Sub = $"{plan!.Disk.Name} {ConfirmErase.SizeWord(plan.Disk)} GB · Nothing is erased until you build.";
             newToolsLabel.Text = plan.ToolsBytes > 0 ? Format.Size(Core.Layout.RoundUp(plan.ToolsBytes)) : "None";
             dropZone.Invalidate();

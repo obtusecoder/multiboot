@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.1",
+    "date": "2026-12-22",
+    "changes": [
+      "Add disk images as well as ISOs: .img, .bin, .vhd and .vhdx (for example MemTest86's USB image). The files of the image's EFI partition go on the stick and start from the boot menu.",
+      "Add ISO is now Add Image; the file picker and drag and drop take all of these files.",
+      "A .img or .bin that's really a CD image is added like an ISO. DOS floppy images get a plain message: they need old-style BIOS boot, which the stick doesn't have."
+    ]
+  },
+  {
     "version": "1.0.0",
     "date": "2026-12-21",
     "changes": [

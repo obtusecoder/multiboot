@@ -316,14 +316,14 @@ public partial class MainForm : Form
     }
 
     void ShowShortcuts() => MessageBox.Show(this,
-        "Ctrl+O\tAdd ISOs\nDelete\tRemove the selected ISO (in the list)\nF2\tRename the selected ISO\n" +
+        "Ctrl+O\tAdd images (.iso, .img, .bin, .vhd, .vhdx)\nDelete\tRemove the selected ISO (in the list)\nF2\tRename the selected ISO\n" +
         "Ctrl+Up / Ctrl+Down\tMove the selected ISO up or down\nF5\tLook for USB drives again\n\n" +
-        "You can also drag ISO files onto the window to add them, and drag ISOs in the list to reorder them.",
+        "You can also drag image files onto the window to add them, and drag ISOs in the list to reorder them.",
         "Keyboard shortcuts", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
     static string[] DroppedIsos(DragEventArgs e) =>
         e.Data?.GetData(DataFormats.FileDrop) is string[] files
-            ? files.Where(f => f.EndsWith(".iso", StringComparison.OrdinalIgnoreCase) && File.Exists(f)).ToArray()
+            ? files.Where(f => DiskImage.IsSupportedFile(f) && File.Exists(f)).ToArray()
             : Array.Empty<string>();
 
     void OnDragEnter(object? sender, DragEventArgs e) => OnDragOver(sender, e);
@@ -879,7 +879,11 @@ public partial class MainForm : Form
 
     string[]? PickIsos(bool multi)
     {
-        using var dlg = new OpenFileDialog { Filter = "ISO images (*.iso)|*.iso", Multiselect = multi, Title = "Choose ISO files" };
+        using var dlg = new OpenFileDialog
+        {
+            Filter = "Images (*.iso, *.img, *.bin, *.vhd, *.vhdx)|*.iso;*.img;*.bin;*.vhd;*.vhdx|ISO images (*.iso)|*.iso|Disk images (*.img, *.bin, *.vhd, *.vhdx)|*.img;*.bin;*.vhd;*.vhdx",
+            Multiselect = multi, Title = "Choose images",
+        };
         return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileNames : null;
     }
 
