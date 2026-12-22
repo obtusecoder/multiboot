@@ -144,6 +144,7 @@ public partial class Applier
             var plan = new StickPlan { Disk = target, Fresh = true };
             foreach (var e in manifest.Entries) plan.Entries.Add(new PlanEntry { Id = e.Id, MenuName = e.MenuName, Folder = e.Folder, Existing = e });
             plan.DefaultEntryId = manifest.DefaultEntryId;
+            WriteApprovals(target.Number, bootRoot, manifest.Entries);
             WriteLegacyBoot(target.Number, manifest);
             SaveMenu(bootRoot, manifest, plan, manifest.Entries.ToDictionary(x => x.Id, x => x));
             Progress?.Invoke(100);

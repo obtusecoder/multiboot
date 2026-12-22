@@ -194,6 +194,15 @@ public partial class MainForm
             c.Show(f);
             Save(c, $"15-confirm-erase-{mode}");
             c.Close();
+            using var d = new DownloadDialog(new()
+            {
+                new("Ubuntu Desktop", "26.04.1", "ubuntu-26.04.1-desktop-amd64.iso", "", ""), new("Linux Mint Cinnamon", "22.3", "linuxmint-22.3-cinnamon-64bit.iso", "", ""),
+                new("Debian Installer", "13.2.0", "debian-13.2.0-amd64-netinst.iso", "", ""), new("Fedora Workstation", "43", "Fedora-Workstation-Live-43-1.6.x86_64.iso", "", ""),
+                new("Memtest86+", "9.20", "mt86plus_9.20_x86_64.iso", "", ""),
+            }) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0) };
+            d.Show(f);
+            Save(d, $"16-download-iso-{mode}");
+            d.Close();
         }
 
         All("light");

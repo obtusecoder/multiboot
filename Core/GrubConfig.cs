@@ -97,6 +97,23 @@ public static class GrubConfig
         "select_nw.png", "select_ne.png", "select_sw.png", "select_se.png",
     };
 
+    /// <summary>Folder on the boot partition with the kernels that can be approved on a PC (see StickEntry.ApproveFile).</summary>
+    public const string ApproveFolder = "APPROVE";
+
+    /// <summary>A short file name for an ISO's kernel, as it shows on the PC's approval screen ("Kali-2026.4.efi").</summary>
+    public static string ApproveName(string menuName, HashSet<string> used)
+    {
+        string n = System.Text.RegularExpressions.Regex.Replace(Ascii(CleanName(menuName)), "[^A-Za-z0-9.]+", "-").Trim('-', '.');
+        if (n.Length > 28) n = n[..28].TrimEnd('-', '.');
+        if (n.Length == 0) n = "Linux";
+        string name = n + ".efi";
+        for (int i = 2; !used.Add(name); i++) name = $"{n}-{i}.efi";
+        return name;
+    }
+
+    /// <summary>An unsigned ISO that can be approved on a PC, so its line opens a small menu when Secure Boot is on.</summary>
+    static bool CanApprove(StickEntry e) => e.WholeImage && e.SecureBoot == SecureBootStatus.NeedsOff && e.ApproveFile.Length > 0 && SafeArg(e.MenuKernel) != "-";
+
     const int ItemHeight = 28, ItemSpacing = 4;
 
     /// <summary>GRUB's themed list always shows at least 3 rows; shorter menus get blank rows to fill it.</summary>
@@ -235,6 +252,44 @@ terminal-border: ""0""
         sb.Append("    reboot\n");
         sb.Append("}\n\n");
 
+        // Approving an unsigned kernel on this PC (Secure Boot stays on): the signed boot loader's own approval screen
+        sb.Append("function mb_approve {\n");
+        sb.Append("    set color_normal=white/black\n");
+        sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then background_color black; fi\n");
+        sb.Append("    clear\n");
+        sb.Append("    echo \"Approve $1 on this PC\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Secure Boot stays on. This PC will trust this copy of $1 until the approval is removed.\"\n");
+        sb.Append("    echo \"Only do this on a PC you own or have permission to change.\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"A blue screen opens next. These steps are not shown there, so take a photo of them:\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"  1. Press any key within 10 seconds\"\n");
+        sb.Append("    echo \"  2. Enroll hash from disk\"\n");
+        sb.Append($"    echo \"  3. {StickStore.BootLabel}\"\n");
+        sb.Append($"    echo \"  4. {ApproveFolder}/\"\n");
+        sb.Append("    echo \"  5. $2\"\n");
+        sb.Append("    echo \"  6. Continue, then Yes, then Reboot\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Then start the stick again and pick Start $1.\"\n");
+        sb.Append("    echo \"It may still stop while starting: with Secure Boot on, Linux can refuse drivers that are not signed.\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Press Esc to open the blue screen, or turn the PC off to cancel.\"\n");
+        sb.Append("    sleep --interruptible 3600\n");
+        sb.Append("    chainloader ($mb_boot)/EFI/BOOT/mmx64.efi\n");
+        sb.Append("}\n");
+        sb.Append("function mb_notapproved {\n");
+        sb.Append("    set color_normal=white/black\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"$1 is not approved on this PC yet, and Secure Boot is on.\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Start the stick again and pick Approve $1 on this PC, or turn Secure Boot off (F12 in the stick's menu).\"\n");
+        sb.Append("    echo \"\"\n");
+        sb.Append("    echo \"Press Esc to restart the PC.\"\n");
+        sb.Append("    sleep --interruptible 3600\n");
+        sb.Append("    reboot\n");
+        sb.Append("}\n\n");
+
         // Picked although its line says it can't start this way: explain, then back to the menu
         sb.Append("function mb_wrongmode {\n");
         sb.Append("    set color_normal=white/black\n");
@@ -288,7 +343,7 @@ terminal-border: ""0""
         {
             if (string.IsNullOrWhiteSpace(e.Folder))
             {
-                foreach (var line in LinesFor(e)) { AppendLine(sb, line, ""); topRows++; }
+                foreach (var line in LinesFor(e)) { AppendLine(sb, line, "", m); topRows++; }
                 continue;
             }
             var f = folders.First(x => x.Entries.Contains(e));
@@ -297,7 +352,7 @@ terminal-border: ""0""
             sb.Append("    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_look; fi\n");
             int rows = 0;
             foreach (var fe in f.Entries)
-                foreach (var line in LinesFor(fe)) { AppendLine(sb, line, "    "); rows++; }
+                foreach (var line in LinesFor(fe)) { AppendLine(sb, line, "    ", m); rows++; }
             AppendShortcuts(sb, rows, "    ", m);
             sb.Append("}\n");
             topRows++;
@@ -317,12 +372,12 @@ terminal-border: ""0""
     /// <summary>When an entry can't start (a GRUB test), and what its menu line says then.</summary>
     static IEnumerable<(string Test, string Text)> Warnings(StickEntry e)
     {
-        if (e.SecureBoot == SecureBootStatus.NeedsOff && !e.LegacyImage) yield return ("[ \"$mb_sb\" = \"y\" ]", "no Secure Boot");
+        if (e.SecureBoot == SecureBootStatus.NeedsOff && !e.LegacyImage) yield return ("[ \"$mb_sb\" = \"y\" ]", CanApprove(e) ? "approve once" : "no Secure Boot");
         if (OnlyMode(e) == "uefi") yield return ("[ \"$mb_mode\" = \"legacy\" ]", "UEFI only");
         if (OnlyMode(e) == "legacy") yield return ("[ \"$mb_mode\" = \"uefi\" ]", "legacy BIOS only");
     }
 
-    static void AppendLine(StringBuilder sb, Line line, string ind)
+    static void AppendLine(StringBuilder sb, Line line, string ind, StickManifest m)
     {
         // The line itself says when it can't start on this PC as it was started
         string title = Escape(line.Title);
@@ -339,6 +394,33 @@ terminal-border: ""0""
             }
             title = "$mb_title";
         }
+        if (CanApprove(line.Entry))
+        {
+            // Secure Boot on: a small menu to start it (once approved) or approve it. Off: it just starts
+            string name = Escape(line.Title);
+            sb.Append($"{ind}if [ \"$mb_sb\" = \"y\" ]; then\n");
+            sb.Append($"{ind}submenu \"  {title}\" --id {line.Id} {{\n");
+            sb.Append($"{ind}    if [ \"$mb_gfx\" = \"1\" ]; then set theme=$mb_look; fi\n");
+            sb.Append($"{ind}    menuentry \"  Start {name}\" --id {line.Id}-start {{\n");
+            sb.Append($"{ind}        mb_clear\n");
+            sb.Append($"{ind}        search --no-floppy --fs-uuid --set=root {line.Entry.FsUuid}\n");
+            sb.Append($"{ind}        if linux {SafeArg(line.Entry.MenuKernel)}; then configfile {MenuPath(line.Entry)}; else mb_notapproved \"{name}\"; fi\n");
+            sb.Append($"{ind}    }}\n");
+            sb.Append($"{ind}    menuentry \"  Approve {name} on this PC\" --id {line.Id}-approve {{\n");
+            sb.Append($"{ind}        mb_approve \"{name}\" \"{line.Entry.ApproveFile}\"\n");
+            sb.Append($"{ind}    }}\n");
+            AppendShortcuts(sb, 2, ind + "    ", m);
+            sb.Append($"{ind}}}\n");
+            sb.Append($"{ind}else\n");
+            AppendEntry(sb, line, ind, title);
+            sb.Append($"{ind}fi\n");
+            return;
+        }
+        AppendEntry(sb, line, ind, title);
+    }
+
+    static void AppendEntry(StringBuilder sb, Line line, string ind, string title)
+    {
         sb.Append($"{ind}menuentry \"  {title}\" --id {line.Id} {{\n");
         if (OnlyMode(line.Entry) is string mode)
             sb.Append($"{ind}    if [ \"$mb_mode\" != \"{mode}\" ]; then mb_wrongmode \"{Escape(line.Title)}\"; else\n");

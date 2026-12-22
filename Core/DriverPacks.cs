@@ -58,10 +58,38 @@ public static class DriverPacks
     public const string StorageFolder = "$WinPEDriver$";
     public const string ScriptName = "mbusb-drivers.cmd";
 
-    /// <summary>Intel RST/VMD for 12th to 15th Gen (Intel's download, checked against Intel's published SHA-512).</summary>
+    /// <summary>Intel RST/VMD for 12th to 15th Gen (Intel's download). A file that isn't exactly this one is used if it's newer and signed by Intel.</summary>
     public const string RstVersion = "20.4.0.1009";
     public const string RstUrl = "https://downloadmirror.intel.com/930430/SetupRST.exe";
     public const string RstSha512 = "01170457af548a04c0bb4dbec04a9cbbd95d313205b0ffb4d72e8d354312d5399cba835b812611803b7091ffbf7e02acd0c4cb6216a3182c47eab15474977b1b";
+
+    static Version Ver(string v) => System.Version.TryParse(string.Join('.', v.Split('.').Take(4)), out var r) ? r : new Version(0, 0);
+
+    /// <summary>True when the stick's Intel drivers are this version or a newer one.</summary>
+    public static bool StorageIsCurrent(string onStick) => onStick.Length > 0 && Ver(onStick) >= Ver(RstVersion);
+
+    /// <summary>
+    /// Checks Intel's download and returns its version: the known file by its SHA-512, or, as Intel replaces the file at
+    /// the same address, a newer one by its digital signature (Windows must find it valid, and Intel must be the signer).
+    /// </summary>
+    public static string CheckIntel(string file)
+    {
+        using (var fs = File.OpenRead(file))
+            if (Convert.ToHexString(SHA512.HashData(fs)).Equals(RstSha512, StringComparison.OrdinalIgnoreCase)) return RstVersion;
+        return CheckIntelSignature(file);
+    }
+
+    public static string CheckIntelSignature(string file)
+    {
+        var parts = PowerShellRunner.Run($"$s = Get-AuthenticodeSignature -LiteralPath {PowerShellRunner.Quote(file)}\n" +
+            "if ($s.SignerCertificate) { \"$($s.Status)|$($s.SignerCertificate.GetNameInfo('SimpleName', $false))|$($s.SignerCertificate.Subject)\" } else { 'NotSigned' }").Trim().Split('|', 3);
+        if (parts.Length < 3 || parts[0] != "Valid" || parts[1] != "Intel Corporation" || !Regex.IsMatch(parts[2], @"(^|, )O=Intel Corporation(,|$)"))
+            throw new InvalidOperationException($"{Path.GetFileName(file)} isn't the file Intel published and isn't signed by Intel, so it wasn't used. Try again later.");
+        string v = Ver(System.Diagnostics.FileVersionInfo.GetVersionInfo(file).ProductVersion ?? "").ToString();
+        if (Ver(v) < Ver(RstVersion))
+            throw new InvalidOperationException($"{Path.GetFileName(file)} is signed by Intel but is an older version ({v}), so it wasn't used. Try again later.");
+        return v;
+    }
 
     public static string StoreRoot(string toolsRoot) => Path.Combine(toolsRoot, Folder);
 

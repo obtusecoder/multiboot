@@ -265,6 +265,12 @@ public class StickEntry
     public string MenuFile { get; set; } = "";
     public string MenuKernel { get; set; } = "";
 
+    /// <summary>
+    /// A copy of its (unsigned) kernel in the boot partition's APPROVE folder, so it can be approved on a PC with
+    /// Secure Boot on: that PC's approval screen can only open files on FAT partitions. Empty = none.
+    /// </summary>
+    public string ApproveFile { get; set; } = "";
+
     /// <summary>Ubuntu's saved-files partition (ext4, label "writable"), if this entry has one.</summary>
     public string? PersistPartitionGuid { get; set; }
     public long PersistBytes { get; set; }

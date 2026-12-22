@@ -143,6 +143,7 @@ public partial class Applier
             Next("Updating the boot menu", "writing the menu");
             Step("Writing the boot menu");
             var manifest = Clone(stick.Manifest);
+            WriteApprovals(disk.Number, bootRoot, done.Values);
             WriteLegacyBoot(disk.Number, manifest);
             SaveMenu(bootRoot, manifest, plan, done);
 
@@ -487,6 +488,7 @@ public partial class Applier
             Step("Writing the boot menu...");
             SetActivity("Writing the boot menu", false);
             WriteBootFiles(bootRoot);
+            WriteApprovals(disk, bootRoot, done.Values);
             WriteLegacyBoot(disk, manifest);
             SaveMenu(bootRoot, manifest, plan, done);
             Progress?.Invoke(100);
@@ -1549,6 +1551,55 @@ if ($full.Languages) {{ $lang = @($full.Languages)[[int]$full.DefaultLanguageInd
             Say($"    WARNING: legacy BIOS boot couldn't be added: {ex.Message}. The stick still starts on UEFI PCs" +
                 (manifest.Entries.Any(e => e.LegacyImage) ? ", but its DOS images can't be started." : "."));
         }
+    }
+
+    /// <summary>
+    /// For each whole ISO whose kernel isn't signed for Secure Boot (Kali): puts a copy of the kernel in the boot
+    /// partition's APPROVE folder, for "Approve ... on this PC" in the menu. If that can't be done, the ISO still
+    /// starts with Secure Boot off, so it's only said.
+    /// </summary>
+    void WriteApprovals(int disk, string bootRoot, ICollection<StickEntry> entries)
+    {
+        string folder = Path.Combine(bootRoot, GrubConfig.ApproveFolder);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries)
+        {
+            if (!e.WholeImage || e.SecureBoot == SecureBootStatus.Signed || e.MenuKernel.Length == 0) { e.ApproveFile = ""; continue; }
+            string name = GrubConfig.ApproveName(e.MenuName, used);
+            string file = Path.Combine(folder, name);
+            if (e.ApproveFile == name && File.Exists(file)) continue;
+            string title = GrubConfig.CleanName(e.MenuName);
+            e.ApproveFile = "";
+            try
+            {
+                Step($"Adding \"Approve {title} on this PC\"", show: false);
+                var part = DiskService.GetPartitions(disk).FirstOrDefault(p => p.Guid.Equals(e.PartitionGuid, StringComparison.OrdinalIgnoreCase))
+                           ?? throw new InvalidOperationException("its partition wasn't found");
+                byte[] kernel = RawDisk.ReadIsoFile(disk, part, e.MenuKernel, Say) ?? throw new InvalidOperationException($"{e.MenuKernel} wasn't found in the ISO");
+                // Written by an older version that didn't record it: worked out now
+                e.SecureBoot = SecureBootCheck.ForKernel(kernel);
+                if (e.SecureBoot == SecureBootStatus.Signed) continue;
+                if (e.SecureBoot == SecureBootStatus.Unknown) throw new InvalidOperationException($"{e.MenuKernel} isn't a kernel that can be approved");
+                if (File.Exists(file)) File.Delete(file);
+                var copier = new FileCopier();
+                copier.WriteBytes(file, kernel);
+                DiskService.Flush(new[] { bootRoot[..1] });
+                if (FileCopier.Verify(copier.Written, null, null).Count > 0) throw new InvalidOperationException("it didn't read back correctly");
+                e.ApproveFile = name;
+                Say($"    {title}: can be approved on a PC with Secure Boot on (in the stick's menu).");
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(file)) File.Delete(file); } catch { /* left behind, not in the menu */ }
+                Say($"    WARNING: {title} can't be approved for Secure Boot: {ex.Message}. It still starts with Secure Boot off.");
+            }
+        }
+        // Copies of ISOs that were removed or renamed
+        if (!Directory.Exists(folder)) return;
+        var keep = entries.Select(e => e.ApproveFile).Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in Directory.GetFiles(folder))
+            if (!keep.Contains(Path.GetFileName(f))) try { File.Delete(f); } catch { /* harmless */ }
+        try { if (keep.Count == 0) Directory.Delete(folder); } catch { /* harmless */ }
     }
 
     void WriteBootFiles(string bootRoot)

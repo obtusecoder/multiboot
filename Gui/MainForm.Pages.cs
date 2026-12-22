@@ -19,7 +19,7 @@ public partial class MainForm
     readonly Label spaceNote = new() { Dock = DockStyle.Top, AutoSize = false, Height = 26, TextAlign = ContentAlignment.MiddleLeft };
 
     // ISOs
-    CmdButton cmdAdd = null!, cmdFolder = null!, cmdUp = null!, cmdDown = null!, cmdNewer2 = null!;
+    CmdButton cmdAdd = null!, cmdDownload = null!, cmdFolder = null!, cmdUp = null!, cmdDown = null!, cmdNewer2 = null!;
     readonly IsoList isoList = new() { Dock = DockStyle.Fill };
     readonly Card inspector = new("") { Dock = DockStyle.Fill, Padding = new Padding(18, 16, 18, 12), Margin = new Padding(12, 0, 0, 0) };
     readonly InspectorHeader inspectorHead = new() { Dock = DockStyle.Top };
@@ -255,6 +255,7 @@ public partial class MainForm
     {
         var bar = new CommandBar();
         cmdAdd = bar.Add("Add Image", "plus", AddIsos, primary: true, "Add .iso, .img, .bin, .vhd or .vhdx files (or drag them onto the window)", tips);
+        cmdDownload = bar.Add("Download ISO", "download", DownloadIso, false, "Download Ubuntu, Mint, Debian, Fedora or Memtest86+, check it and add it", tips);
         cmdFolder = bar.Add("New Folder", "folderplus", ChooseFolder, false, "Put the selected ISO in a boot menu folder", tips);
         bar.Separator();
         cmdUp = bar.Add("Up", "up", () => MoveSelected(-1), false, "Move the selected ISO up the boot menu", tips);
@@ -453,7 +454,7 @@ public partial class MainForm
         everyGrid.Controls.Add(TwoLine("Windows Update", "Gets missing drivers after install"), 0, 1);
         everyGrid.Controls.Add(wuToggle, 1, 1);
         tips.SetToolTip(storageToggle, "Intel RST/VMD storage drivers, so Windows Setup can see the disk on PCs with Intel VMD turned on.\n" +
-                                       $"Downloaded from Intel (version {DriverPacks.RstVersion}, 12th to 15th Gen; checked against Intel's SHA-512).");
+                                       $"Downloaded from Intel (version {DriverPacks.RstVersion} or newer, 12th to 15th Gen; checked against Intel's SHA-512 or signature).");
         tips.SetToolTip(wuToggle, "A scheduled task searches Windows Update after start-up and removes itself once it has worked.\n" +
                                   "It logs to C:\\Windows\\Setup\\Scripts\\BootHop-drivers.log.");
         everyCard.Controls.Add(everyGrid);
@@ -796,7 +797,7 @@ public partial class MainForm
         cmdNewer.Enabled = cmdNewer2.Enabled = !busy && stick && newer.Count > 0;
         cmdNewer.Text = cmdNewer2.Text = newer.Count > 0 ? $"Newer ({newer.Count})" : "Newer";
         cmdErase.Enabled = !busy && stick;
-        cmdAdd.Enabled = have;
+        cmdAdd.Enabled = cmdDownload.Enabled = have;
         cmdFolder.Enabled = cmdMenuFolder.Enabled = have && e != null;
         cmdUp.Enabled = have && e != null && order.IndexOf(e) > 0;
         cmdDown.Enabled = have && e != null && order.IndexOf(e) < order.Count - 1;
@@ -1097,7 +1098,7 @@ public partial class MainForm
                     SecureBootStatus.NeedsOff => ("No Secure Boot", Gui.Ui.ChipKind.Warn),
                     _ => ("Secure Boot Unknown", Gui.Ui.ChipKind.Plain),
                 });
-                tips.SetToolTip(chips, e.LegacyImage ? $"{GrubConfig.CleanName(e.MenuName)} starts only on PCs in legacy BIOS (CSM) mode" : e.SecureBoot == SecureBootStatus.NeedsOff ? $"{GrubConfig.CleanName(e.MenuName)} does not support Secure Boot" : "");
+                tips.SetToolTip(chips, e.LegacyImage ? $"{GrubConfig.CleanName(e.MenuName)} starts only on PCs in legacy BIOS (CSM) mode" : e.SecureBoot == SecureBootStatus.NeedsOff ? $"{GrubConfig.CleanName(e.MenuName)} does not support Secure Boot" + (e.WholeImage ? ".\nTurn it off, or approve the ISO on the PC (in the stick's menu)." : "") : "");
                 col.Controls.Add(chips);
 
                 var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 14, 0, 0), MaximumSize = new Size(width, 0) };
@@ -1159,7 +1160,7 @@ public partial class MainForm
                 col.Controls.Add(K("Secure Boot"));
                 col.Controls.Add(Line(e.SecureBoot switch
                 {
-                    SecureBootStatus.NeedsOff => $"{GrubConfig.CleanName(e.MenuName)} does not support Secure Boot: turn it off on the PC to start it (the stick's menu says so if it's on).",
+                    SecureBootStatus.NeedsOff => $"{GrubConfig.CleanName(e.MenuName)} does not support Secure Boot. Turn it off on the PC to start it" + (e.WholeImage ? ", or pick Approve on this PC in the stick's menu." : "."),
                     SecureBootStatus.Signed => "Signed: starts with Secure Boot on (F9 in the stick's menu checks a particular PC).",
                     _ => "Not known (written by an older version).",
                 }, e.SecureBoot == SecureBootStatus.NeedsOff ? Theme.WarnIcon : Theme.Text));
@@ -1264,7 +1265,7 @@ public partial class MainForm
     {
         if (loadingDrivers || driverStore is not DriverStore store) return;
         bool had = store.StorageVersion.Length > 0;
-        driverChanges.Storage = storageToggle.Checked != had || (storageToggle.Checked && store.StorageVersion != DriverPacks.RstVersion) ? storageToggle.Checked : null;
+        driverChanges.Storage = storageToggle.Checked != had || (storageToggle.Checked && !DriverPacks.StorageIsCurrent(store.StorageVersion)) ? storageToggle.Checked : null;
         driverChanges.WindowsUpdate = wuToggle.Checked != store.WindowsUpdate ? wuToggle.Checked : null;
         driverChanges.HookEntryIds.Clear();
         for (int i = 0; i < hookList.Items.Count; i++)

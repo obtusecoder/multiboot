@@ -21,6 +21,12 @@ public record DistroInfo(string Distro, string Flavour, string Version, string E
 public record NewerIso(string EntryId, string MenuName, string CurrentVersion, string NewVersion, string FileName, string DownloadUrl, string PageUrl);
 
 /// <summary>
+/// An ISO offered under Download ISO. ZipSha256 is set when it comes inside a .zip with a published checksum
+/// (Memtest86+); the others are checked against their published SHA-256 when they're added.
+/// </summary>
+public record IsoDownload(string Name, string Version, string FileName, string DownloadUrl, string PageUrl, string ZipSha256 = "", string ZipSource = "");
+
+/// <summary>
 /// Looks things up on the distributions' official download sites (HTTPS only): published SHA-256
 /// checksums for ISOs that don't have a checksum file next to them, and newer releases of ISOs on
 /// a stick. Everything here fails quietly (returns null/empty) when offline.
@@ -136,7 +142,108 @@ public static class OnlineService
     public static async Task<NewerIso?> FindNewer(string entryId, string menuName, string isoFileName, CancellationToken ct = default)
     {
         var d = Identify(isoFileName);
-        if (d == null) return null;
+        if (d == null || await Latest(d, ct) is not { } b || DistroInfo.ParseVersion(b.Version) <= d.Comparable) return null;
+        return new NewerIso(entryId, menuName, d.Version, b.Version, b.File, b.Dir + b.File, b.Dir);
+    }
+
+    /// <summary>The names under Download ISO, in order.</summary>
+    public static readonly IReadOnlyList<string> CatalogNames = new[]
+    {
+        "Ubuntu Desktop", "Ubuntu Server", "Linux Mint Cinnamon", "Linux Mint Xfce", "Debian Live (GNOME)", "Debian Installer", "Fedora Workstation", "Memtest86+",
+    };
+
+    /// <summary>The current release of each ISO under Download ISO; ones that can't be looked up are left out.</summary>
+    public static async Task<List<IsoDownload>> Catalog(CancellationToken ct = default)
+    {
+        var ubuntu = NewestUbuntuLts(ct);
+        async Task<IsoDownload?> Find(string name)
+        {
+            try
+            {
+                if (name == "Memtest86+") return await Memtest(name, ct);
+                DistroInfo? d = name switch
+                {
+                    "Ubuntu Desktop" => await ubuntu is string s ? new("ubuntu", "ubuntu", s, "desktop", "") : null,
+                    "Ubuntu Server" => await ubuntu is string s ? new("ubuntu", "ubuntu", s, "live-server", "") : null,
+                    "Linux Mint Cinnamon" => new("mint", "linuxmint", "0", "cinnamon", ""),
+                    "Linux Mint Xfce" => new("mint", "linuxmint", "0", "xfce", ""),
+                    "Debian Live (GNOME)" => new("debian", "debian-live", "0", "gnome", ""),
+                    "Debian Installer" => new("debian", "debian", "0", "netinst", ""),
+                    "Fedora Workstation" => new("fedora", "fedora", "0", "Workstation", ""),
+                    _ => null,
+                };
+                return d != null && await Latest(d, ct) is { } b ? new IsoDownload(name, b.Version, b.File, b.Dir + b.File, b.Dir) : null;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
+        }
+        var found = await Task.WhenAll(CatalogNames.Select(Find));
+        return found.Where(x => x != null).Select(x => x!).ToList();
+    }
+
+    /// <summary>"26.04": the newest long-term Ubuntu (April of even years) with a release folder.</summary>
+    static async Task<string?> NewestUbuntuLts(CancellationToken ct)
+    {
+        string? list = await GetText("https://releases.ubuntu.com/", ct);
+        return list == null ? null : NewestLts(Links(list));
+    }
+
+    public static string? NewestLts(IEnumerable<string> folders) =>
+        folders.Select(l => Regex.Match(l, @"^(\d\d)\.04/$")).Where(m => m.Success && int.Parse(m.Groups[1].Value) % 2 == 0)
+            .OrderByDescending(m => int.Parse(m.Groups[1].Value)).Select(m => m.Groups[1].Value + ".04").FirstOrDefault();
+
+    const string MemtestPage = "https://www.memtest.org/";
+
+    static async Task<IsoDownload?> Memtest(string name, CancellationToken ct)
+    {
+        string? html = await GetText(MemtestPage, ct);
+        if (html == null || MemtestZip(html) is not { } z) return null;
+        string dir = $"{MemtestPage}download/v{z.Version}/";
+        string? sums = await GetText(dir + "sha256sum.txt", ct);
+        string? hash = sums == null ? null : HashService.Parse(sums, z.File, allowHashOnly: false);
+        if (hash == null) return null;   // never offered unchecked
+        return new IsoDownload(name, z.Version, z.File[..^4], dir + z.File, MemtestPage, hash, dir + "sha256sum.txt");
+    }
+
+    /// <summary>The newest 64-bit ISO zip linked from Memtest86+'s page.</summary>
+    public static (string Version, string File)? MemtestZip(string html) =>
+        Regex.Matches(html, @"download/v(?<v>\d+\.\d+)/(?<f>mt86plus_\k<v>_x86_64\.iso\.zip)")
+            .Select(m => ((string Version, string File)?)(m.Groups["v"].Value, m.Groups["f"].Value))
+            .OrderByDescending(x => DistroInfo.ParseVersion(x!.Value.Version)).FirstOrDefault();
+
+    /// <summary>
+    /// Downloads an ISO from the list into the folder (nothing if it's already there) and returns its path. One that
+    /// comes in a .zip has the .zip's checksum checked, then the ISO is taken out of it.
+    /// </summary>
+    public static async Task<string> Fetch(IsoDownload d, string folder, Action<long, long>? progress, CancellationToken ct)
+    {
+        string dest = Path.Combine(folder, d.FileName);
+        if (d.ZipSha256.Length == 0)
+        {
+            if (!File.Exists(dest)) await Download(d.DownloadUrl, dest, progress, ct);
+            return dest;
+        }
+        string zip = dest + ".zip";
+        try
+        {
+            await Download(d.DownloadUrl, zip, progress, ct);
+            await using (var fs = File.OpenRead(zip))
+            {
+                string got = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(fs, ct));
+                if (!got.Equals(d.ZipSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"{Path.GetFileName(zip)} doesn't match its published SHA-256, so it wasn't used. Try again later.");
+            }
+            using var z = System.IO.Compression.ZipFile.OpenRead(zip);
+            var iso = z.Entries.FirstOrDefault(e => e.Name.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+                      ?? throw new InvalidOperationException($"{Path.GetFileName(zip)} has no ISO in it.");
+            System.IO.Compression.ZipFileExtensions.ExtractToFile(iso, dest, overwrite: true);
+            return dest;
+        }
+        finally { try { File.Delete(zip); } catch { /* left in the folder */ } }
+    }
+
+    /// <summary>The newest file of this kind (same Ubuntu series; newest Mint, Fedora or Debian), or null.</summary>
+    static async Task<(string File, string Dir, string Version)?> Latest(DistroInfo d, CancellationToken ct)
+    {
         (string File, string Dir, string Version)? best = null;
         switch (d.Distro)
         {
@@ -190,8 +297,7 @@ public static class OnlineService
                 break;
             }
         }
-        if (best is not { } b || b.File == null || DistroInfo.ParseVersion(b.Version) <= d.Comparable) return null;
-        return new NewerIso(entryId, menuName, d.Version, b.Version, b.File, b.Dir + b.File, b.Dir);
+        return best is { File: not null } ? best : null;
     }
 
     /// <summary>Downloads a file (to name.part, renamed when complete). Progress: bytes so far, total (or -1).</summary>

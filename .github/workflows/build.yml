@@ -57,7 +57,7 @@ jobs:
         run: ./out/BootHop.exe --selftest
 
       - name: Driver packs (real Dell/HP/Lenovo catalogs, Intel RST, install script)
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         timeout-minutes: 30
         run: ./out/BootHop.exe --drivertest

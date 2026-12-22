@@ -41,14 +41,47 @@ public static class DriverTest
             Console.WriteLine($"     search \"{q}\": {r.Count} - {string.Join(" | ", r.Take(4).Select(x => x.Display + " " + x.Os))}");
         }
 
+        // ---- Download ISO: what's offered, and the smallest one downloaded, checked and opened
+        try
+        {
+            var list = OnlineService.Catalog(ct).GetAwaiter().GetResult();
+            foreach (var d in list) Console.WriteLine($"     {d.Name} {d.Version}: {d.DownloadUrl}");
+            foreach (var name in OnlineService.CatalogNames) Check(list.Any(d => d.Name == name), $"Download ISO: {name} found");
+            using var http = new HttpClient();
+            foreach (var d in list)
+            {
+                using var r = http.Send(new HttpRequestMessage(HttpMethod.Head, d.DownloadUrl));
+                var sum = d.ZipSha256.Length > 0 ? (d.ZipSha256, d.ZipSource) : OnlineService.LookupChecksum(d.FileName, ct).GetAwaiter().GetResult();
+                Check(r.IsSuccessStatusCode && sum != null, $"{d.Name}: {Format.Size(r.Content.Headers.ContentLength ?? 0)} to download ({(int)r.StatusCode}), checksum {(sum == null ? "NOT FOUND" : "from " + sum.Value.Item2)}");
+            }
+            if (list.FirstOrDefault(d => d.Name == "Memtest86+") is { } mt)
+            {
+                string isoPath = OnlineService.Fetch(mt, dir, null, ct).GetAwaiter().GetResult();
+                var iso = IsoService.Analyse(isoPath, Console.WriteLine);
+                Check(iso.ContentBytes > 0, $"Memtest86+ opened: {iso.TypeText}, {Format.Size(iso.ContentBytes)}, Secure Boot {iso.SecureBoot}");
+            }
+        }
+        catch (Exception ex) { Check(false, "Download ISO: " + ex.Message); }
+
         // ---- Intel storage drivers
         try
         {
             using var http = DriverCatalog.MakeHttp();
             string exe = Path.Combine(dir, "SetupRST.exe");
             DriverPacks.Download(http, DriverPacks.RstUrl, exe, null, ct).GetAwaiter().GetResult();
-            DriverPacks.CheckHash(exe, "", "", DriverPacks.RstSha512);
-            Check(true, $"Intel RST downloaded and matches SHA-512 ({Format.Size(new FileInfo(exe).Length)})");
+            string got = DriverPacks.CheckIntel(exe);
+            Check(true, $"Intel RST downloaded and accepted: {got}{(got == DriverPacks.RstVersion ? "" : " (newer than the built-in checksum)")} ({Format.Size(new FileInfo(exe).Length)})");
+            Check(DriverPacks.StorageIsCurrent(DriverPacks.CheckIntelSignature(exe)), "Intel RST: accepted by its signature alone");
+            string bad = Path.Combine(dir, "SetupRST-damaged.exe");
+            var bytes = File.ReadAllBytes(exe);
+            bytes[bytes.Length / 2] ^= 1;
+            File.WriteAllBytes(bad, bytes);
+            foreach (var (f, why) in new[] { (bad, "a changed copy"), (Environment.ProcessPath!, "an unsigned program"), (Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"), "a program signed by someone else") })
+            {
+                bool refused = false;
+                try { DriverPacks.CheckIntel(f); } catch (InvalidOperationException) { refused = true; }
+                Check(refused, $"Intel RST: {why} is refused");
+            }
             string x = Path.Combine(dir, "rst");
             DriverPacks.Extract("Intel", exe, x, ct);
             var infs = Directory.EnumerateFiles(x, "*.inf", SearchOption.AllDirectories).ToList();

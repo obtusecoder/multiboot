@@ -101,6 +101,40 @@ public static class RawDisk
     public static string HashPartition(int disk, PartInfo part, long length, Action<long>? progress, Action<string>? log, CancellationToken ct) =>
         WithPartition(disk, part, log, (h, start) => HashRange(h, start, length, progress, ct));
 
+    /// <summary>One file out of a whole ISO written to this partition (null if it isn't there).</summary>
+    public static byte[]? ReadIsoFile(int disk, PartInfo part, string path, Action<string>? log) =>
+        WithPartition(disk, part, log, (h, start) => Iso9660.ReadFile((at, len) => ReadRange(h, start, at, len), path));
+
+    /// <summary>Uncached reads must start and end on 4 KB boundaries: reads the blocks around the range and cuts it out.</summary>
+    static unsafe byte[] ReadRange(SafeFileHandle h, long start, long at, int length)
+    {
+        var result = new byte[length];
+        long from = at & ~4095L;
+        void* mem = NativeMemory.AlignedAlloc(Chunk, 4096);
+        try
+        {
+            var buf = new Span<byte>(mem, Chunk);
+            int done = 0, skip = (int)(at - from);
+            while (done < length)
+            {
+                int len = (int)Math.Min(Chunk, ((long)skip + length - done + 4095) & ~4095L), got = 0;
+                while (got < len)
+                {
+                    int n = RandomAccess.Read(h, buf[got..len], start + from + got);
+                    if (n <= 0) throw new IOException("The USB drive stopped returning data while the ISO on it was being read.");
+                    got += n;
+                }
+                int take = Math.Min(len - skip, length - done);
+                buf.Slice(skip, take).CopyTo(result.AsSpan(done));
+                done += take;
+                from += len;
+                skip = 0;
+            }
+            return result;
+        }
+        finally { NativeMemory.AlignedFree(mem); }
+    }
+
     static unsafe void WriteStream(SafeFileHandle h, long start, string file, long length, Action<long>? progress, CancellationToken ct)
     {
         void* mem = NativeMemory.AlignedAlloc(Chunk, 4096);

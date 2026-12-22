@@ -19,15 +19,18 @@ public static class SecureBootCheck
     public static SecureBootStatus ForLoader(string path) => Judge(path, "Microsoft");
     public static SecureBootStatus ForKernel(string path) => Judge(path, "Canonical");
 
+    public static SecureBootStatus ForKernel(byte[] kernel) => Judge(kernel, "Canonical");
+
+    static SecureBootStatus Judge(byte[] pe, string trusted) =>
+        Issuers(pe) is not { } issuers ? SecureBootStatus.Unknown   // not a PE file
+            : issuers.Any(i => i.Contains(trusted, StringComparison.OrdinalIgnoreCase)) ? SecureBootStatus.Signed : SecureBootStatus.NeedsOff;
+
     static SecureBootStatus Judge(string path, string trusted)
     {
         try
         {
             if (!File.Exists(path)) return SecureBootStatus.Unknown;
-            var issuers = Issuers(File.ReadAllBytes(path));
-            if (issuers == null) return SecureBootStatus.Unknown;   // not a PE file
-            return issuers.Any(i => i.Contains(trusted, StringComparison.OrdinalIgnoreCase))
-                ? SecureBootStatus.Signed : SecureBootStatus.NeedsOff;
+            return Judge(File.ReadAllBytes(path), trusted);
         }
         catch { return SecureBootStatus.Unknown; }
     }

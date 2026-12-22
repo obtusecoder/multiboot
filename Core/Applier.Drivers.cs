@@ -60,16 +60,16 @@ public partial class Applier
                 store.StorageVersion = "";
                 DriverPacks.Save(toolsRoot, store);
             }
-            else if (ch.Storage == true && store.StorageVersion != DriverPacks.RstVersion)
+            else if (ch.Storage == true && !DriverPacks.StorageIsCurrent(store.StorageVersion))
             {
                 string temp = MakeTemp(600 * Format.MiB);
                 temps.Add(temp);
-                Next("Downloading Intel's storage drivers (RST/VMD)", $"Version {DriverPacks.RstVersion}, from Intel");
+                Next("Downloading Intel's storage drivers (RST/VMD)", $"Version {DriverPacks.RstVersion} or newer, from Intel");
                 Step($"Downloading Intel RST/VMD {DriverPacks.RstVersion} from {DriverPacks.RstUrl}");
                 string exe = Path.Combine(temp, "SetupRST.exe");
                 DriverPacks.Download(http, DriverPacks.RstUrl, exe, (d, t) => SetDetail(t > 0 ? $"{Format.Size(d)} of {Format.Size(t)}" : Format.Size(d)), ct).GetAwaiter().GetResult();
-                DriverPacks.CheckHash(exe, "", "", DriverPacks.RstSha512);
-                Say("    Matches Intel's published SHA-512.");
+                string version = DriverPacks.CheckIntel(exe);
+                Say(version == DriverPacks.RstVersion ? "    Matches Intel's published SHA-512." : $"    A newer version ({version}), signed by Intel.");
                 Next("Unpacking Intel's storage drivers");
                 string unpacked = Path.Combine(temp, "x");
                 DriverPacks.Extract("Intel", exe, unpacked, ct);
@@ -88,9 +88,9 @@ public partial class Applier
                 DiskService.Flush(new[] { toolsRoot[..1] });
                 if (FileCopier.Verify(copier.Written, null, Say, null, ct) is { Count: > 0 } bad)
                     throw new InvalidOperationException($"The Intel storage drivers didn't read back correctly from the stick (first: {bad[0]}).");
-                store.StorageVersion = DriverPacks.RstVersion;
+                store.StorageVersion = version;
                 DriverPacks.Save(toolsRoot, store);
-                Say($"    Intel storage drivers {DriverPacks.RstVersion} added ({folders.Count} driver folder(s)). Windows Setup loads them by itself.");
+                Say($"    Intel storage drivers {version} added ({folders.Count} driver folder(s)). Windows Setup loads them by itself.");
             }
 
             // ---- model packs

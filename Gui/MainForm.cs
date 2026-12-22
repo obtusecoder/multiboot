@@ -1339,33 +1339,12 @@ public partial class MainForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Chosen is not NewerIso n) return;
         var entry = plan.Entries.FirstOrDefault(x => x.Id == n.EntryId && x.Existing != null);
         if (entry == null) return;
-        using var folder = new FolderBrowserDialog { Description = "Where to save the downloaded ISO (on this PC, not the stick)", UseDescriptionForTitle = true,
-            InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") };
-        if (folder.ShowDialog(this) != DialogResult.OK) return;
-        string dest = Path.Combine(folder.SelectedPath, n.FileName);
-        if (DiskService.DiskOf(dest, await Task.Run(DiskService.DiskNumbersByLetter)) == plan.Disk.Number)
-        {
-            MessageBox.Show(this, "Save it on this PC, not on the stick being changed.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        if (!File.Exists(dest))
-        {
-            Log($"Downloading {n.DownloadUrl}");
-            try
+        if (await SaveDownload(n.FileName, n.DownloadUrl, async (folder, progress, token) =>
             {
-                bool done = await RunJob($"Downloading {n.FileName}", "Stop Download", token => OnlineService.Download(n.DownloadUrl, dest, (got, total) => Ui(() =>
-                {
-                    if (total > 0) SetProgress((int)Math.Clamp(100.0 * got / total, 0, 100));
-                    ShowStatus(new ProgressInfo($"Downloading {n.FileName}", n.DownloadUrl, true, got, Math.Max(total, got), got, Math.Max(total, got)));
-                }), token));
-                if (!done) return;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, "The download didn't finish:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-        }
+                string to = Path.Combine(folder, n.FileName);
+                if (!File.Exists(to)) await OnlineService.Download(n.DownloadUrl, to, progress, token);
+                return to;
+            }) is not string dest) return;
         SetBusy(true);
         try
         {
@@ -1383,6 +1362,68 @@ public partial class MainForm : Form
         }
         finally { SetBusy(false); RefreshAll(entry); }
         ShowPage("ISOs");
+    }
+
+    /// <summary>Asks for a folder on this PC and downloads into it with progress. The file's path, or null if stopped or failed.</summary>
+    async Task<string?> SaveDownload(string fileName, string url, Func<string, Action<long, long>, CancellationToken, Task<string>> fetch)
+    {
+        if (plan == null) return null;
+        using var folder = new FolderBrowserDialog { Description = "Where to save the downloaded ISO (on this PC, not the stick)", UseDescriptionForTitle = true,
+            InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") };
+        if (folder.ShowDialog(this) != DialogResult.OK) return null;
+        if (DiskService.DiskOf(Path.Combine(folder.SelectedPath, fileName), await Task.Run(DiskService.DiskNumbersByLetter)) == plan.Disk.Number)
+        {
+            MessageBox.Show(this, "Save it on this PC, not on the stick being changed.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return null;
+        }
+        Log($"Downloading {url}");
+        string? dest = null;
+        try
+        {
+            bool done = await RunJob($"Downloading {fileName}", "Stop Download", async token => dest = await fetch(folder.SelectedPath, (got, total) => Ui(() =>
+            {
+                if (total > 0) SetProgress((int)Math.Clamp(100.0 * got / total, 0, 100));
+                ShowStatus(new ProgressInfo($"Downloading {fileName}", url, true, got, Math.Max(total, got), got, Math.Max(total, got)));
+            }), token));
+            return done ? dest : null;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "The download didn't finish:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return null;
+        }
+    }
+
+    async void DownloadIso()
+    {
+        if (plan == null || busy) return;
+        IsoDownload d;
+        using (var dlg = new DownloadDialog())
+        {
+            if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Chosen is not { } chosen) return;
+            d = chosen;
+        }
+        if (await SaveDownload(d.FileName, d.DownloadUrl, (folder, progress, token) => OnlineService.Fetch(d, folder, progress, token)) is not string dest || plan == null) return;
+        PlanEntry? added = null;
+        SetBusy(true);
+        try
+        {
+            var iso = await LoadIso(dest);
+            if (iso == null || plan == null) return;
+            if (d.ZipSha256.Length > 0) { iso.ExpectedSha256 = iso.Sha256; iso.ExpectedSource = d.ZipSource; }   // its .zip was checked
+            if (iso.HashStatus == HashStatus.Mismatch)
+            {
+                MessageBox.Show(this, "The download doesn't match its published SHA-256, so it wasn't used. Delete it and try again.", Text,
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            added = plan.Add(iso);
+            added.MenuName = $"{d.Name} {d.Version}";
+            Log($"{added.MenuName}: added. Click {(plan.Fresh ? "Build" : "Apply")} to write it to the stick.");
+        }
+        finally { SetBusy(false); if (added != null) RefreshAll(added); else RefreshAll(); }
+        ShowPage("ISOs");
+        OfferToolsShrink();
     }
 
     async void UpdateBootMenu()
